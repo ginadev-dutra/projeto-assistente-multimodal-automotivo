@@ -29,7 +29,7 @@ _LOG_LOCK = Lock()
 def _gemini_rates(model):
     if model == 'gemini-3.1-flash-lite':
         return 0.25, 1.50, 'Google list pricing'
-    if model == 'gemini-3.8-flash':
+    if model == 'gemini-3.6-flash':
         if date.today() <= date(2026, 12, 31):
             return 0.75, 3.75, 'Google list pricing through 2026-12-31'
         return 1.50, 7.50, 'Google list pricing from 2027-01-01'

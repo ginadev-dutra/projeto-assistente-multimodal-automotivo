@@ -76,7 +76,7 @@ Copie `.env.example` para `.env` e preencha as chaves necessárias:
 GEMINI_API_KEY=sua_chave_gemini
 GROQ_API_KEY=sua_chave_groq
 PROVEDOR=groq
-GEMINI_MODEL=gemini-3.8-flash
+GEMINI_MODEL=gemini-3.6-flash
 GROQ_MODEL=openai/gpt-oss-20b
 ```
 
