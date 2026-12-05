@@ -1,10 +1,10 @@
-import hashlib, json, os, time
+import base64, hashlib, io, json, os, time
 from pathlib import Path
 from google import genai
 from google.genai import types
 from openai import OpenAI
 from PIL import Image
-from src.config import GEMINI_API_KEY, GROQ_API_KEY, GROQ_MODEL, DEFAULT_MODEL, PROVEDOR
+from src.config import GEMINI_API_KEY, GROQ_API_KEY, GROQ_MODEL, GROQ_VISION_MODEL, DEFAULT_MODEL, PROVEDOR
 from src.schemas.diagnosis import DiagnosticReport
 from src.services.usage_service import record_api_call
 
@@ -49,33 +49,48 @@ class MultimodalLLMService:
                 report_dict['acoes_recomendadas'] = []
         return report_dict
 
-    def _generate_groq(self, user_content, request_id, modality, sample_type='observed'):
+    @staticmethod
+    def _image_to_data_url(img):
+        buffer = io.BytesIO()
+        img.convert('RGB').save(buffer, format='JPEG', quality=90)
+        encoded = base64.b64encode(buffer.getvalue()).decode('ascii')
+        return f'data:image/jpeg;base64,{encoded}'
+
+    def _generate_groq(self, user_content, request_id, modality, sample_type='observed', img=None):
         if not self.groq_client:
             return None
+        # gpt-oss é somente texto; com imagem usamos o modelo de visão do Groq.
+        model_name = GROQ_VISION_MODEL if img is not None else GROQ_MODEL
+        if img is not None:
+            user_content = [
+                {'type': 'text', 'text': user_content},
+                {'type': 'image_url', 'image_url': {'url': self._image_to_data_url(img)}},
+            ]
         started = time.perf_counter()
         try:
             groq_response = self.groq_client.chat.completions.create(
-                model=GROQ_MODEL,
+                model=model_name,
                 messages=[
                     {'role': 'system', 'content': GROQ_JSON_PROMPT},
                     {'role': 'user', 'content': user_content}
                 ],
                 response_format={'type': 'json_object'},
-                temperature=0.2
+                temperature=0.2,
+                max_tokens=900,  # o plano gratuito do Groq limita a 1000 tokens de saída/min
             )
         except Exception as e:
             record_api_call(
                 request_id=request_id,
                 modality=modality,
                 provider='groq',
-                model=GROQ_MODEL,
+                model=model_name,
                 operation='chat_completion',
                 status='error',
                 latency_ms=(time.perf_counter() - started) * 1000,
                 sample_type=sample_type,
                 error_type=type(e).__name__,
             )
-            print(f'Fallback Groq com {GROQ_MODEL} falhou: {e}')
+            print(f'Fallback Groq com {model_name} falhou: {e}')
             return None
 
         usage = groq_response.usage
@@ -83,7 +98,7 @@ class MultimodalLLMService:
             request_id=request_id,
             modality=modality,
             provider='groq',
-            model=GROQ_MODEL,
+            model=model_name,
             operation='chat_completion',
             status='success',
             input_tokens=getattr(usage, 'prompt_tokens', None),
@@ -192,6 +207,7 @@ class MultimodalLLMService:
         )
 
         contents = [user_content]
+        img = None
         if image_path:
             if not os.path.exists(image_path):
                 raise LLMProviderError('O arquivo da imagem não está mais disponível. Envie a foto novamente.')
@@ -205,32 +221,31 @@ class MultimodalLLMService:
                 raise LLMProviderError('O arquivo enviado não é uma imagem válida. Envie outra foto.') from error
             contents.append(img)
 
-        if image_path:
-            try:
-                report = self._generate_gemini(contents, request_id, modality)
-            finally:
-                img.close()
-            if not report:
-                raise LLMProviderError(
-                    'Não foi possível analisar a imagem porque o Gemini está indisponível. '
-                    'A foto não foi processada; tente novamente mais tarde.'
-                )
-        else:
-            providers = ('groq', 'gemini') if PROVEDOR == 'groq' else ('gemini', 'groq')
-            report = None
+        providers = ('groq', 'gemini') if PROVEDOR == 'groq' else ('gemini', 'groq')
+        report = None
+        try:
             for provider in providers:
                 if provider == 'groq':
-                    report = self._generate_groq(user_content, request_id, modality)
+                    report = self._generate_groq(user_content, request_id, modality, img=img)
                 else:
                     report = self._generate_gemini(contents, request_id, modality)
                 if report:
                     break
+        finally:
+            if img is not None:
+                img.close()
 
-            if not report:
+        if not report:
+            if img is not None:
                 raise LLMProviderError(
-                    'Os provedores de IA estão indisponíveis. Consulte os trechos recuperados '
-                    'do manual ou tente novamente mais tarde.'
+                    'Não foi possível analisar a imagem: nenhum provedor com visão '
+                    '(Groq ou Gemini) respondeu. A foto não foi processada; '
+                    'verifique as chaves de API ou tente novamente mais tarde.'
                 )
+            raise LLMProviderError(
+                'Os provedores de IA estão indisponíveis. Consulte os trechos recuperados '
+                'do manual ou tente novamente mais tarde.'
+            )
 
         self.cache[cache_key] = report
         return report

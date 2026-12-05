@@ -31,6 +31,7 @@ class ErrorHandlingTests(unittest.TestCase):
         service = MultimodalLLMService.__new__(MultimodalLLMService)
         service.cache = {}
         service.fallback_models = ['test-model']
+        service.groq_client = None
         service.client = SimpleNamespace(
             models=SimpleNamespace(
                 generate_content=Mock(side_effect=RuntimeError('provider unavailable'))
@@ -43,7 +44,7 @@ class ErrorHandlingTests(unittest.TestCase):
             with patch('src.services.llm_service.record_api_call') as record_call, patch(
                 'src.services.llm_service.time.sleep'
             ):
-                with self.assertRaisesRegex(LLMProviderError, 'Gemini está indisponível'):
+                with self.assertRaisesRegex(LLMProviderError, 'nenhum provedor com visão'):
                     service.analyze_dashboard_alert(
                         image_path=str(image_path),
                         context_text='',
@@ -57,6 +58,31 @@ class ErrorHandlingTests(unittest.TestCase):
         self.assertTrue(
             all(call.kwargs['status'] == 'error' for call in record_call.call_args_list)
         )
+
+    def test_image_is_sent_to_groq_vision_model_when_gemini_is_unavailable(self):
+        service = MultimodalLLMService.__new__(MultimodalLLMService)
+        service.cache = {}
+        service.client = None
+        reply = '{"simbolo_identificado":"Óleo","gravidade_urgencia":"Alta","significado_manual":"m","prognostico_contextual":"p","acoes_recomendadas":["a"],"resumo_oficina":"r"}'
+        create = Mock(return_value=SimpleNamespace(
+            usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1),
+            choices=[SimpleNamespace(message=SimpleNamespace(content=reply))],
+        ))
+        service.groq_client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            image_path = Path(temp_dir) / 'dashboard.png'
+            Image.new('RGB', (1, 1)).save(image_path)
+            with patch('src.services.llm_service.record_api_call'):
+                report = service.analyze_dashboard_alert(
+                    image_path=str(image_path), context_text='', rag_context='',
+                    request_id='request-groq-vision', modality='image',
+                )
+
+        self.assertEqual(report.simbolo_identificado, 'Óleo')
+        content = create.call_args.kwargs['messages'][1]['content']
+        self.assertEqual(content[1]['type'], 'image_url')
+        self.assertTrue(content[1]['image_url']['url'].startswith('data:image/jpeg;base64,'))
 
     def test_transcription_api_error_is_logged_and_returns_fallback_text(self):
         service = STTService.__new__(STTService)

@@ -13,7 +13,7 @@ flowchart TD
     IDX --> RAG
     RAG -->|Até 3 trechos com fonte e página| CTX
     CTX --> ROUTE{Há imagem?}
-    ROUTE -->|Sim| GEM[Gemini multimodal]
+    ROUTE -->|Sim| GEM[Groq visão ou Gemini]
     ROUTE -->|Não| TXT[Groq ou provedor alternativo]
     IMG[Foto do painel] -->|Somente se enviada| GEM
     PROMPTS[Prompts versionados] --> GEM
@@ -27,7 +27,7 @@ flowchart TD
     TXT -. latência, tokens e custo .-> LOG
 ```
 
-O fluxo não mantém memória conversacional entre solicitações. O cache de respostas existe apenas durante a execução do processo. O índice ChromaDB é criado em memória e alimentado com o manual local na primeira busca; não há banco persistente de conversas. Com áudio, a gravação é enviada ao endpoint de transcrição Groq; o texto, a transcrição e os trechos recuperados do manual seguem no contexto do modelo de diagnóstico. Se houver imagem, ela é enviada ao Gemini para análise visual. Consultas sem imagem usam o provedor configurado e o fallback implementado.
+O fluxo não mantém memória conversacional entre solicitações. O cache de respostas existe apenas durante a execução do processo. O índice ChromaDB é criado em memória e alimentado com o manual local na primeira busca; não há banco persistente de conversas. Com áudio, a gravação é enviada ao endpoint de transcrição Groq; o texto, a transcrição e os trechos recuperados do manual seguem no contexto do modelo de diagnóstico. Se houver imagem, ela é enviada ao provedor configurado com capacidade de visão (Groq com `GROQ_VISION_MODEL` ou Gemini), com fallback para o outro. Consultas sem imagem usam o provedor configurado e o fallback implementado.
 
 ## Dados utilizados
 
@@ -44,7 +44,7 @@ Fonte oficial do manual: [Volkswagen Brasil — Manual de instruções do Novo P
 ## Privacidade e direitos de uso
 
 - O manual é uma publicação da Volkswagen e não contém dados pessoais de usuários do protótipo. A disponibilidade pública do PDF não significa que ele tenha licença aberta. A responsável pelo projeto confirmou ter autorização para manter e versionar o arquivo no repositório; cite a fonte e respeite os limites dessa autorização. Não remova avisos de direitos autorais nem presuma uma licença aberta para outros usos.
-- O protótipo não persiste as conversas, mas processa as entradas em memória e as envia a serviços externos: áudio ao Groq para transcrição; imagem ao Gemini quando fornecida; texto, transcrição e trechos recuperados são enviados ao provedor LLM escolhido. Consulte os termos e as configurações de retenção dos provedores antes de usar dados reais.
+- O protótipo não persiste as conversas, mas processa as entradas em memória e as envia a serviços externos: áudio ao Groq para transcrição; imagem ao Groq (modelo de visão) ou ao Gemini quando fornecida; texto, transcrição e trechos recuperados são enviados ao provedor LLM escolhido. Consulte os termos e as configurações de retenção dos provedores antes de usar dados reais.
 - O arquivo `logs/usage.csv` guarda identificador aleatório da solicitação, modalidade, modelo/provedor, tokens ou duração, latência e custo; não deve conter texto, transcrição, imagem ou chave. O arquivo fica local e é excluído do Git.
 - Para demonstrações e avaliação, use imagens sem rostos/placas identificáveis, texto sintético e áudio sem nomes ou outras informações pessoais. Não use documentos sigilosos.
 

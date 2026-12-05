@@ -29,7 +29,7 @@ def process_diagnostic(image, audio, user_text, request_id, modality):
         search_query = "diagnóstico luz de alerta painel automotivo"
     rag_context = rag_service.search_manual(query=search_query, top_k=3)
     
-    # 3. Envia imagens ao Gemini; consultas sem imagem usam o provedor configurado.
+    # 3. Imagens vão a um provedor com visão (Groq ou Gemini); sem imagem, usa o provedor configurado.
     try:
         report = llm_service.analyze_dashboard_alert(
             image_path=image,
