@@ -107,7 +107,7 @@ def create_page_windows(documents, metadatas, window_size):
 
 def main():
     benchmark = json.loads(BENCHMARK_PATH.read_text(encoding='utf-8'))
-    rag = RAGService(manuals_dir=str(ROOT / 'manuals'))
+    rag = RAGService(manuals_dir=str(ROOT / 'manuals' / 'polo'))
     rag.index_manuals()
 
     corpus = rag.collection.get(include=['documents', 'metadatas'])
