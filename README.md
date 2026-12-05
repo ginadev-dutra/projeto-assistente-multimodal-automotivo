@@ -78,10 +78,11 @@ GROQ_API_KEY=sua_chave_groq
 PROVEDOR=groq
 GEMINI_MODEL=gemini-3.6-flash
 GROQ_MODEL=openai/gpt-oss-20b
+GROQ_VISION_MODEL=qwen/qwen3.8-27b
 ```
 
 O arquivo `.env` já está incluído no `.gitignore` e não deve ser enviado ao repositório.
-Análises com imagem usam o Gemini, que recebe a foto. Consultas sem imagem usam o provedor definido em `PROVEDOR` e podem recorrer ao outro provedor se necessário.
+Análises com imagem usam o provedor definido em `PROVEDOR`: Groq (modelo de visão `GROQ_VISION_MODEL`) ou Gemini, com fallback para o outro. Consultas sem imagem usam `GROQ_MODEL` ou o Gemini, conforme `PROVEDOR`.
 
 ### 4. Adicionar o Manual Técnico em PDF
 Coloque o manual do veículo em PDF na pasta `manuals/`.
