@@ -16,6 +16,16 @@ MODELS_DIR = PROJECT_ROOT / '.modelos'
 DEFAULT_VEHICLE = 'geral'
 RRF_CONSTANT = 60
 RRF_CANDIDATES = 10
+# Distância de cosseno (0 = idêntico). Calibrado em 10 perguntas do Polo (melhor página até 0,49) e em
+# consultas fora de assunto (a partir de ~0,53): se nem o melhor trecho passa de MAX_BEST_DISTANCE,
+# nada é considerado relevante; trechos individuais acima de MAX_ITEM_DISTANCE são descartados.
+MAX_BEST_DISTANCE = 0.55
+MAX_ITEM_DISTANCE = 0.60
+NO_MANUALS_MESSAGE = 'Nenhum manual técnico indexado na pasta /manuals.'
+NO_RELEVANT_MESSAGE = (
+    'Nenhum trecho do manual{scope} é relevante para esta consulta. '
+    'O manual não traz essa informação; use apenas orientação geral.'
+)
 STOP_WORDS = set(
     'a ao aos as com como da das de do dos e em entre essa esse esta este eu '
     'foi isso na nas no nos num numa o os ou para pela pelas pelo pelos pode '
@@ -193,9 +203,15 @@ class RAGService:
         result = self.collection.query(
             query_texts=[query], n_results=min(candidates, total),
             where={'vehicle': vehicle} if vehicle else None,
-            include=['documents', 'metadatas'],
+            include=['documents', 'metadatas', 'distances'],
         )
-        semantic = list(zip(result['ids'][0], result['documents'][0], result['metadatas'][0]))
+        distances = dict(zip(result['ids'][0], result['distances'][0]))
+        if not distances or min(distances.values()) > MAX_BEST_DISTANCE:
+            return []
+        semantic = [
+            item for item in zip(result['ids'][0], result['documents'][0], result['metadatas'][0])
+            if distances[item[0]] <= MAX_ITEM_DISTANCE
+        ]
         if mode == 'semantica':
             return semantic[:top_k]
 
@@ -204,13 +220,16 @@ class RAGService:
             for rank, item in enumerate(ranking, start=1):
                 scores[item[0]] = scores.get(item[0], 0) + 1 / (RRF_CONSTANT + rank)
                 by_id[item[0]] = item
-        best = sorted(scores, key=scores.get, reverse=True)[:top_k]
-        return [by_id[i] for i in best]
+        # Trecho que a busca semântica viu e achou distante não entra, mesmo que o BM25 o tenha trazido.
+        ranked = [i for i in sorted(scores, key=scores.get, reverse=True) if distances.get(i, 0) <= MAX_ITEM_DISTANCE]
+        return [by_id[i] for i in ranked[:top_k]]
 
     def search_manual(self, query: str, top_k: int = 3, vehicle=None) -> str:
         pages = self.search_pages(query, top_k, vehicle=vehicle)
         if not pages:
-            return 'Nenhum manual técnico indexado na pasta /manuals.'
+            if not self.indexed:
+                return NO_MANUALS_MESSAGE
+            return NO_RELEVANT_MESSAGE.format(scope=f' do veículo "{vehicle}"' if vehicle else '')
         return '\n\n---\n\n'.join(
             f"[Fonte: {meta['source']} ({meta['vehicle']}) - Pág. {meta['page']}]\n{doc}" for _, doc, meta in pages
         )

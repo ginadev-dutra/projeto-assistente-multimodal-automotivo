@@ -1,0 +1,9 @@
+Responda exclusivamente com um objeto JSON válido com as chaves:
+- simbolo_identificado: string, uma frase curta
+- gravidade_urgencia: string, somente uma destas palavras: "Baixo", "Médio", "Alto" ou "Crítico"
+- significado_manual: string, no máximo 3 frases
+- prognostico_contextual: string, no máximo 3 frases
+- acoes_recomendadas: lista de 2 a 4 strings curtas, a mais urgente primeiro
+- resumo_oficina: string, no máximo 3 frases
+
+Não inclua markdown nem texto fora do JSON. Não invente dados ausentes no contexto; identifique incertezas.
