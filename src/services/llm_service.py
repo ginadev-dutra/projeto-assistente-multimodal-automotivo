@@ -5,12 +5,12 @@ from google.genai import types
 from openai import OpenAI
 from PIL import Image
 from src.config import GEMINI_API_KEY, GROQ_API_KEY, GROQ_MODEL, GROQ_VISION_MODEL, DEFAULT_MODEL, PROVEDOR
-from src.schemas.diagnosis import DiagnosticReport
+from src.schemas.diagnosis import UNDETERMINED_URGENCY, DiagnosticReport
 from src.services.usage_service import record_api_call
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DIAGNOSIS_PROMPT = (PROJECT_ROOT / 'prompts' / 'diagnostico_v1.txt').read_text(encoding='utf-8')
-GROQ_JSON_PROMPT = (PROJECT_ROOT / 'prompts' / 'groq_json_v1.txt').read_text(encoding='utf-8')
+DIAGNOSIS_PROMPT = (PROJECT_ROOT / 'prompts' / 'diagnostico_v2.txt').read_text(encoding='utf-8')
+GROQ_JSON_PROMPT = (PROJECT_ROOT / 'prompts' / 'groq_json_v2.txt').read_text(encoding='utf-8')
 
 
 class LLMProviderError(RuntimeError):
@@ -66,6 +66,8 @@ class MultimodalLLMService:
                 {'type': 'text', 'text': user_content},
                 {'type': 'image_url', 'image_url': {'url': self._image_to_data_url(img)}},
             ]
+        # No gpt-oss o raciocínio divide o limite de max_tokens com o JSON; 'low' evita JSON truncado.
+        extra = {'reasoning_effort': 'low'} if img is None else {}
         started = time.perf_counter()
         try:
             groq_response = self.groq_client.chat.completions.create(
@@ -77,6 +79,7 @@ class MultimodalLLMService:
                 response_format={'type': 'json_object'},
                 temperature=0.2,
                 max_tokens=900,  # o plano gratuito do Groq limita a 1000 tokens de saída/min
+                **extra,
             )
         except Exception as e:
             record_api_call(
@@ -197,13 +200,24 @@ class MultimodalLLMService:
             )
             return self.cache[cache_key]
 
+        if image_path:
+            closing = (
+                'Identifique a luz de aviso na imagem do painel e forneça a análise completa '
+                'de acordo com o esquema requerido, respeitando os limites de tamanho.'
+            )
+        else:
+            closing = (
+                'Não há imagem do painel: baseie-se no relato e nos trechos do manual, sem supor '
+                'um símbolo, e forneça a análise de acordo com o esquema requerido, respeitando '
+                'os limites de tamanho.'
+            )
         user_content = (
             f"{DIAGNOSIS_PROMPT}\n\n"
             f"--- CONTEXTO DO MOTORISTA (Relato/Áudio) ---\n"
             f"{context_text}\n\n"
             f"--- CONTEXTO EXTRAÍDO DO MANUAL TÉCNICO (RAG) ---\n"
             f"{rag_context}\n\n"
-            f"Por favor, identifique a luz no painel e forneça a análise completa de acordo com o esquema requerido."
+            f"{closing}"
         )
 
         contents = [user_content]
@@ -254,7 +268,7 @@ class MultimodalLLMService:
         extracted_context = rag_context.strip() if rag_context else ''
         return DiagnosticReport(
             simbolo_identificado='Consulta ao manual técnico',
-            gravidade_urgencia='Não determinada',
+            gravidade_urgencia=UNDETERMINED_URGENCY,
             significado_manual=extracted_context or 'Nenhum trecho do manual foi encontrado.',
             prognostico_contextual='Resposta gerada pelo RAG sem processamento adicional de IA.',
             acoes_recomendadas=[

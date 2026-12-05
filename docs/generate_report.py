@@ -348,7 +348,7 @@ story.extend([
     ], [23 * mm, 50 * mm, 95 * mm]),
     p('Prompts e critério de teste', 'H2x'),
     p(
-        'Prompts em prompts/diagnostico_v1.txt e prompts/groq_json_v1.txt. A '
+        'Prompts em prompts/diagnostico_v2.txt e prompts/groq_json_v2.txt. A '
         'saída é um objeto estruturado validado pelo esquema Pydantic. O conjunto '
         'de 10 casos está em dados/exemplos/perguntas_rag.json; conta como acerto '
         'quando a página esperada aparece entre as três primeiras (acerto@3).'

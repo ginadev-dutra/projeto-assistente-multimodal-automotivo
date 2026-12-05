@@ -13,7 +13,7 @@ class FakeEmbedding(EmbeddingFunction):
         pass
 
     def __call__(self, input):
-        return [[float(text.count(c)) + 0.01 for c in 'aeiou'] for text in input]
+        return [[1.0, 1.0] for _ in input]  # tudo igualmente próximo: isola o filtro por veículo
 
     @staticmethod
     def name():
@@ -25,6 +25,17 @@ class FakeEmbedding(EmbeddingFunction):
     @staticmethod
     def build_from_config(config):
         return FakeEmbedding()
+
+
+class OrthogonalEmbedding(FakeEmbedding):
+    """Textos com 'oleo' ficam em um eixo e todo o resto no outro (distância de cosseno 1)."""
+
+    def __call__(self, input):
+        return [[1.0, 0.0] if 'oleo' in text else [0.0, 1.0] for text in input]
+
+    @staticmethod
+    def name():
+        return 'orthogonal-test'
 
 
 class RAGServiceTests(unittest.TestCase):
@@ -73,6 +84,22 @@ class RAGServiceTests(unittest.TestCase):
                 results = service.search_pages('nível do óleo', top_k=3, mode=mode, vehicle='jeep')
                 self.assertEqual([meta['vehicle'] for _, _, meta in results], ['jeep'])
             self.assertEqual(len(service.search_pages('nível do óleo', top_k=3)), 2)
+
+    def test_irrelevant_query_returns_clear_no_result_message(self):
+        with tempfile.TemporaryDirectory() as manuals:
+            service = RAGService(manuals_dir=manuals, persist_dir=None)
+            service.collection = service.chroma_client.get_or_create_collection(
+                'teste-relevancia', embedding_function=OrthogonalEmbedding()
+            )
+            service.collection.add(
+                ids=['p1'], documents=['oleo do motor'],
+                metadatas=[{'source': 'a.pdf', 'page': 1, 'vehicle': 'polo'}],
+            )
+            service.indexed = True
+            self.assertEqual(service.search_pages('receita de bolo', top_k=3), [])
+            message = service.search_manual('receita de bolo', vehicle='polo')
+            self.assertIn('Nenhum trecho do manual do veículo "polo"', message)
+            self.assertIn('oleo do motor', service.search_manual('oleo do motor', vehicle='polo'))
 
 
 if __name__ == '__main__':
