@@ -1,12 +1,10 @@
 import json
 import math
-import re
-import unicodedata
 from pathlib import Path
 
 import chromadb
 
-from src.services.rag_service import RAGService
+from src.services.rag_service import STOP_WORDS, RAGService, normalize_tokens
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,17 +14,6 @@ RRF_CONSTANT = 60
 PAGE_WINDOW_SIZES = (2, 3)
 BM25_K1 = 1.5
 BM25_B = 0.75
-STOP_WORDS = set(
-    'a ao aos as com como da das de do dos e em entre essa esse esta este eu '
-    'foi isso na nas no nos num numa o os ou para pela pelas pelo pelos pode '
-    'por qual quando que se sem sua suas tem um uma voce'.split()
-)
-
-
-def normalize_tokens(text):
-    normalized = unicodedata.normalize('NFKD', text.casefold())
-    normalized = ''.join(char for char in normalized if not unicodedata.combining(char))
-    return re.findall(r'(?u)\b\w+\b', normalized)
 
 
 def build_keyword_query(question):
@@ -142,6 +129,7 @@ def main():
         )
         window_collections[window_size] = window_collection
 
+    hybrid_hits = 0
     baseline_hits = keyword_fusion_hits = bm25_fusion_hits = 0
     k = benchmark['k']
     print(
@@ -185,7 +173,10 @@ def main():
             ]
             for window_size, results in window_results_by_size.items()
         }
+        hybrid_pages = [m['page'] for _, _, m in rag.search_pages(case['question'], k)]
         expected = case['expected_pages']
+        hybrid_hits += int(any(page in expected for page in hybrid_pages))
+        print(f"{'':<8} produção (híbrida): {hybrid_pages}")
         baseline_hit = any(page in expected for page in baseline_pages)
         keyword_fusion_hit = any(page in expected for page in keyword_fused_pages)
         bm25_fusion_hit = any(page in expected for page in bm25_fused_pages)
@@ -209,7 +200,8 @@ def main():
     baseline_score = baseline_hits / total if total else 0
     keyword_fusion_score = keyword_fusion_hits / total if total else 0
     bm25_fusion_score = bm25_fusion_hits / total if total else 0
-    print(f"\nBaseline acerto@{k}: {baseline_hits}/{total} ({baseline_score:.0%})")
+    print(f"\nProdução (semântica multilíngue + BM25) acerto@{k}: {hybrid_hits}/{len(benchmark['cases'])}")
+    print(f"Baseline (somente semântica) acerto@{k}: {baseline_hits}/{total} ({baseline_score:.0%})")
     print(
         f"Keyword + RRF acerto@{k}: {keyword_fusion_hits}/{total} "
         f"({keyword_fusion_score:.0%})"
