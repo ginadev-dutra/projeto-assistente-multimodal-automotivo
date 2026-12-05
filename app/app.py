@@ -11,7 +11,11 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 rag_service = RAGService(manuals_dir=str(PROJECT_ROOT / 'manuals'))
 llm_service = MultimodalLLMService()
 
-def process_diagnostic(image, audio, user_text, request_id, modality):
+def vehicle_choices():
+    return [(v.replace('_', ' ').replace('-', ' ').title(), v) for v in rag_service.list_vehicles()]
+
+
+def process_diagnostic(image, audio, user_text, request_id, modality, vehicle=None):
     record_request_start(request_id, modality)
     # 1. Processa áudio se enviado
     transcribed_text = ''
@@ -19,6 +23,7 @@ def process_diagnostic(image, audio, user_text, request_id, modality):
         transcribed_text = stt_service.transcribe_audio(audio, request_id, modality)
     
     full_context = (
+        f"Veículo: {vehicle or 'não informado'}\n"
         f"Relato por escrito: {user_text or 'Nenhum'}\n"
         f"Transcrição do áudio: {transcribed_text or 'Nenhuma'}"
     )
@@ -27,7 +32,7 @@ def process_diagnostic(image, audio, user_text, request_id, modality):
     search_query = f"{user_text} {transcribed_text}".strip()
     if not search_query:
         search_query = "diagnóstico luz de alerta painel automotivo"
-    rag_context = rag_service.search_manual(query=search_query, top_k=3)
+    rag_context = rag_service.search_manual(query=search_query, top_k=3, vehicle=vehicle)
     
     # 3. Imagens vão a um provedor com visão (Groq ou Gemini); sem imagem, usa o provedor configurado.
     try:
@@ -109,6 +114,11 @@ with gr.Blocks(title='GuiaDeBordo IA Automotivo') as demo:
     
     with gr.Row():
         with gr.Column():
+            choices = vehicle_choices()
+            vehicle_input = gr.Dropdown(
+                choices=choices, value=choices[0][1] if choices else None,
+                label='🚗 Veículo (manual consultado)'
+            )
             img_input = gr.Image(type='filepath', label='📷 Foto do Painel / Alerta')
             audio_input = gr.Audio(sources=['microphone', 'upload'], type='filepath', label='🎙️ Gravação das Circunstâncias (Áudio)')
             text_input = gr.Textbox(lines=3, placeholder='Descreva a velocidade, barulho, clima ou comportamento do carro...', label='📝 Detalhes em Texto')
@@ -139,7 +149,7 @@ with gr.Blocks(title='GuiaDeBordo IA Automotivo') as demo:
         queue=False
     ).then(
         fn=process_diagnostic,
-        inputs=[img_input, audio_input, captured_text, request_id_state, modality_state],
+        inputs=[img_input, audio_input, captured_text, request_id_state, modality_state, vehicle_input],
         outputs=[output_report, transcription_out, rag_out]
     ).then(
         fn=reset_diagnostic_button,

@@ -13,7 +13,7 @@ from src.config import EMBEDDING_MODEL
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_INDEX_DIR = PROJECT_ROOT / 'dados' / 'indice' / 'chroma'
 MODELS_DIR = PROJECT_ROOT / '.modelos'
-COLLECTION_PREFIX = 'manuais_'
+DEFAULT_VEHICLE = 'geral'
 RRF_CONSTANT = 60
 RRF_CANDIDATES = 10
 STOP_WORDS = set(
@@ -68,6 +68,9 @@ class FastEmbedFunction(EmbeddingFunction[Documents]):
 class RAGService:
     """RAG sobre os PDFs de `manuals/`: uma página por documento, busca híbrida (semântica + BM25).
 
+    Cada subpasta de `manuals/` é um veículo (`manuals/polo/*.pdf`, `manuals/jeep/*.pdf`); PDFs soltos na
+    raiz entram como veículo "geral". A busca pode ser restrita a um veículo.
+
     O índice Chroma é persistido em `dados/indice/chroma`. O nome da coleção carrega um hash do modelo de
     embeddings e dos PDFs (nome, tamanho, data); se qualquer um mudar, o índice é refeito sozinho.
     Com `persist_dir=None` o índice fica só em memória.
@@ -83,29 +86,44 @@ class RAGService:
             self.chroma_client = chromadb.PersistentClient(path=str(persist_dir))
         self.collection = None
         self.indexed = False
-        self._bm25 = None
+        self._bm25 = {}
         self._pages = []
+
+    def _pdf_files(self):
+        """[(caminho, veículo, arquivo)] de todos os PDFs, com o veículo vindo da subpasta."""
+        found = []
+        for folder, _, files in os.walk(self.manuals_dir):
+            relative = os.path.relpath(folder, self.manuals_dir)
+            vehicle = DEFAULT_VEHICLE if relative == '.' else relative.split(os.sep)[0].lower()
+            for file in files:
+                if file.lower().endswith('.pdf'):
+                    found.append((os.path.join(folder, file), vehicle, file))
+        return sorted(found)
+
+    def list_vehicles(self):
+        return sorted({vehicle for _, vehicle, _ in self._pdf_files()})
+
+    def _prefix(self) -> str:
+        folder = hashlib.sha256(os.path.abspath(self.manuals_dir).encode('utf-8')).hexdigest()[:6]
+        return f'manuais_{folder}_'
 
     def _manuals_signature(self) -> str:
         parts = [self.embedding_function.model_name]
-        for file in sorted(os.listdir(self.manuals_dir)):
-            if file.endswith('.pdf'):
-                stat = os.stat(os.path.join(self.manuals_dir, file))
-                parts.append(f'{file}:{stat.st_size}:{int(stat.st_mtime)}')
+        for path, vehicle, file in self._pdf_files():
+            stat = os.stat(path)
+            parts.append(f'{vehicle}/{file}:{stat.st_size}:{int(stat.st_mtime)}')
         return hashlib.sha256('|'.join(parts).encode('utf-8')).hexdigest()[:12]
 
     def _read_pages(self):
         documents, metadatas, ids = [], [], []
-        for file in sorted(os.listdir(self.manuals_dir)):
-            if not file.endswith('.pdf'):
-                continue
-            reader = PdfReader(os.path.join(self.manuals_dir, file))
+        for path, vehicle, file in self._pdf_files():
+            reader = PdfReader(path)
             for i, page in enumerate(reader.pages):
                 text = page.extract_text()
                 if text and len(text.strip()) > 50:
                     documents.append(text)
-                    metadatas.append({'source': file, 'page': i + 1})
-                    ids.append(f'{file}_p{i + 1}')
+                    metadatas.append({'source': file, 'page': i + 1, 'vehicle': vehicle})
+                    ids.append(f'{vehicle}/{file}_p{i + 1}')
         return documents, metadatas, ids
 
     def index_manuals(self):
@@ -113,10 +131,11 @@ class RAGService:
             os.makedirs(self.manuals_dir, exist_ok=True)
             return
 
-        name = COLLECTION_PREFIX + self._manuals_signature()
+        prefix = self._prefix()
+        name = prefix + self._manuals_signature()
         existing = [c.name if hasattr(c, 'name') else c for c in self.chroma_client.list_collections()]
         for old in existing:
-            if old.startswith(COLLECTION_PREFIX) and old != name:
+            if old.startswith(prefix) and old != name:
                 self.chroma_client.delete_collection(old)
 
         self.collection = self.chroma_client.get_or_create_collection(
@@ -124,7 +143,7 @@ class RAGService:
             embedding_function=self.embedding_function,
             configuration={'hnsw': {'space': 'cosine'}},
         )
-        self._bm25 = None
+        self._bm25 = {}
 
         if self.collection.count() > 0:
             self.indexed = True
@@ -143,29 +162,37 @@ class RAGService:
         self.indexed = True
         print(f'RAG indexado com sucesso: {len(documents)} páginas de manuais.')
 
-    def _lexical_ranking(self, query: str, limit: int):
-        if self._bm25 is None:
+    def _lexical_ranking(self, query: str, limit: int, vehicle=None):
+        if vehicle not in self._bm25:
             from rank_bm25 import BM25Okapi
-            data = self.collection.get(include=['documents', 'metadatas'])
-            self._pages = list(zip(data['ids'], data['documents'], data['metadatas']))
-            self._bm25 = BM25Okapi([keyword_tokens(doc) for _, doc, _ in self._pages])
+            data = self.collection.get(
+                where={'vehicle': vehicle} if vehicle else None, include=['documents', 'metadatas']
+            )
+            pages = list(zip(data['ids'], data['documents'], data['metadatas']))
+            self._bm25[vehicle] = (pages, BM25Okapi([keyword_tokens(doc) for _, doc, _ in pages]) if pages else None)
+        pages, bm25 = self._bm25[vehicle]
         tokens = keyword_tokens(query)
-        if not tokens:
+        if bm25 is None or not tokens:
             return []
-        scores = self._bm25.get_scores(tokens)
+        scores = bm25.get_scores(tokens)
         order = sorted(range(len(scores)), key=lambda i: -scores[i])[:limit]
-        return [self._pages[i] for i in order if scores[i] > 0]
+        return [pages[i] for i in order if scores[i] > 0]
 
-    def search_pages(self, query: str, top_k: int = 3, mode: str = 'hibrida'):
-        """Devolve [(id, texto, metadados)] das páginas mais relevantes."""
+    def search_pages(self, query: str, top_k: int = 3, mode: str = 'hibrida', vehicle=None):
+        """Devolve [(id, texto, metadados)] das páginas mais relevantes, opcionalmente de um só veículo."""
         if not self.indexed:
             self.index_manuals()
         if not self.indexed:
             return []
 
+        vehicle = vehicle.lower() if vehicle else None
+        total = len(self.collection.get(where={'vehicle': vehicle}, include=[])['ids']) if vehicle else self.collection.count()
+        if total == 0:
+            return []
         candidates = max(top_k, RRF_CANDIDATES)
         result = self.collection.query(
-            query_texts=[query], n_results=min(candidates, self.collection.count()),
+            query_texts=[query], n_results=min(candidates, total),
+            where={'vehicle': vehicle} if vehicle else None,
             include=['documents', 'metadatas'],
         )
         semantic = list(zip(result['ids'][0], result['documents'][0], result['metadatas'][0]))
@@ -173,17 +200,17 @@ class RAGService:
             return semantic[:top_k]
 
         scores, by_id = {}, {}
-        for ranking in (semantic, self._lexical_ranking(query, candidates)):
+        for ranking in (semantic, self._lexical_ranking(query, candidates, vehicle)):
             for rank, item in enumerate(ranking, start=1):
                 scores[item[0]] = scores.get(item[0], 0) + 1 / (RRF_CONSTANT + rank)
                 by_id[item[0]] = item
         best = sorted(scores, key=scores.get, reverse=True)[:top_k]
         return [by_id[i] for i in best]
 
-    def search_manual(self, query: str, top_k: int = 3) -> str:
-        pages = self.search_pages(query, top_k)
+    def search_manual(self, query: str, top_k: int = 3, vehicle=None) -> str:
+        pages = self.search_pages(query, top_k, vehicle=vehicle)
         if not pages:
             return 'Nenhum manual técnico indexado na pasta /manuals.'
         return '\n\n---\n\n'.join(
-            f"[Fonte: {meta['source']} - Pág. {meta['page']}]\n{doc}" for _, doc, meta in pages
+            f"[Fonte: {meta['source']} ({meta['vehicle']}) - Pág. {meta['page']}]\n{doc}" for _, doc, meta in pages
         )

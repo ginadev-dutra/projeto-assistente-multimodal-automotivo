@@ -30,7 +30,7 @@ A aplicação combina Inteligência Artificial Multimodal (Visão + Áudio + Tex
 │       ├── perguntas_rag.json  # Casos de avaliação com respostas esperadas
 │       ├── painel_sintetico.png
 │       └── relato_sintetico.wav
-├── manuals/                    # Manual PDF usado pelo RAG
+├── manuals/                    # Um subdiretório por veículo, com o PDF usado pelo RAG
 ├── tests/                      # Avaliação RAG, custos e fluxos de erro
 ├── docs/                       # Arquitetura, dados e documentação de custos
 │   ├── architecture_and_data.md
@@ -85,7 +85,7 @@ O arquivo `.env` já está incluído no `.gitignore` e não deve ser enviado ao 
 Análises com imagem usam o provedor definido em `PROVEDOR`: Groq (modelo de visão `GROQ_VISION_MODEL`) ou Gemini, com fallback para o outro. Consultas sem imagem usam `GROQ_MODEL` ou o Gemini, conforme `PROVEDOR`.
 
 ### 4. Adicionar o Manual Técnico em PDF
-Coloque o manual do veículo em PDF na pasta `manuals/`.
+Crie uma subpasta por veículo dentro de `manuals/` e coloque o PDF nela, por exemplo `manuals/polo/` e `manuals/jeep/`. O nome da subpasta aparece no seletor **Veículo** da interface, e a busca consulta só o manual do veículo escolhido. PDFs soltos na raiz de `manuals/` entram como veículo `geral`. PDFs escaneados (só imagem) não são lidos, pois não há OCR.
 
 ### 5. Executar a Aplicação
 Na raiz do repositório, execute:
