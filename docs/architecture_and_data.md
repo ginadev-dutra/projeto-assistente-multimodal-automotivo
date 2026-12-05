@@ -8,7 +8,7 @@ flowchart TD
     UI --> ORQ[Orquestração: app/app.py]
     ORQ -->|Áudio, quando enviado| STT[Whisper via Groq]
     STT -->|Transcrição| CTX[Contexto textual]
-    ORQ -->|Texto + transcrição| RAG[Busca semântica: RAGService]
+    ORQ -->|Texto + transcrição| RAG[Busca híbrida: RAGService]
     PDF[Manual do Polo em PDF] -->|Extração por página| IDX[Índice vetorial ChromaDB]
     IDX --> RAG
     RAG -->|Até 3 trechos com fonte e página| CTX
@@ -27,14 +27,14 @@ flowchart TD
     TXT -. latência, tokens e custo .-> LOG
 ```
 
-O fluxo não mantém memória conversacional entre solicitações. O cache de respostas existe apenas durante a execução do processo. O índice ChromaDB é criado em memória e alimentado com o manual local na primeira busca; não há banco persistente de conversas. Com áudio, a gravação é enviada ao endpoint de transcrição Groq; o texto, a transcrição e os trechos recuperados do manual seguem no contexto do modelo de diagnóstico. Se houver imagem, ela é enviada ao provedor configurado com capacidade de visão (Groq com `GROQ_VISION_MODEL` ou Gemini), com fallback para o outro. Consultas sem imagem usam o provedor configurado e o fallback implementado.
+O fluxo não mantém memória conversacional entre solicitações. O cache de respostas existe apenas durante a execução do processo. O índice ChromaDB é persistido em `dados/indice/chroma` (fora do Git) e reconstruído automaticamente quando o manual ou o modelo de embeddings muda; os embeddings são gerados localmente (fastembed, modelo multilíngue), sem enviar o manual a terceiros. A busca combina similaridade semântica e BM25 por Reciprocal Rank Fusion. Não há banco persistente de conversas. Com áudio, a gravação é enviada ao endpoint de transcrição Groq; o texto, a transcrição e os trechos recuperados do manual seguem no contexto do modelo de diagnóstico. Se houver imagem, ela é enviada ao provedor configurado com capacidade de visão (Groq com `GROQ_VISION_MODEL` ou Gemini), com fallback para o outro. Consultas sem imagem usam o provedor configurado e o fallback implementado.
 
 ## Dados utilizados
 
 | Dado | Origem e quantidade conhecida | Uso |
 | --- | --- | --- |
 | Manual técnico | 1 PDF oficial Volkswagen Brasil, **Manual de instruções — Polo**, edição/identificação `V2, R2, Brazil, pt_BR`, fechamento 18/12/2024, edição impressa 03/2025, código `2GB012766BO`; 270 páginas (todas atendem ao filtro atual de extração). Arquivo local: `manuals/26A_5B1_POL_66_Manual_de_instrucoes.pdf`. | Fonte do RAG; o texto é extraído por página e indexado no ChromaDB. |
-| Casos de avaliação RAG | 10 perguntas e páginas de referência em `dados/exemplos/perguntas_rag.json`. | Medir recuperação de páginas esperadas; a linha de base registrada é 8/10 (80%) em acerto@3. |
+| Casos de avaliação RAG | 10 perguntas e páginas de referência em `dados/exemplos/perguntas_rag.json`. | Medir recuperação de páginas esperadas; a linha de base original (embedding padrão do Chroma, só semântica) era 8/10 (80%) em acerto@3; a busca híbrida atual obtém 10/10 neste conjunto pequeno (ver `tests/rag_baseline.md`). |
 | Entradas sintéticas de demonstração | 1 imagem gerada artificialmente em `dados/exemplos/painel_sintetico.png` e 1 áudio sintetizado localmente em `dados/exemplos/relato_sintetico.wav`. Não representam veículo nem pessoa real. | Testar imagem e transcrição sem dados pessoais; não compõem um dataset real de usuário. |
 
 Evidências da execução na interface estão em `docs/evidencias_caso_sintetico.png` e `docs/evidencias_erro_gemini.png`. O caso de erro foi executado com Gemini desabilitado e RAG substituído por contexto de teste, sem chamada externa.

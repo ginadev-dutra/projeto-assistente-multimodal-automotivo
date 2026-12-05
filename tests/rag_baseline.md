@@ -63,3 +63,15 @@ Também foram avaliados documentos sobrepostos formados pela concatenação de 2
 | Janelas sobrepostas de 3 páginas | 8/10 (80%) |
 
 Nenhuma das duas configurações superou o baseline semântico de 8/10. Para rag-09, ambas priorizaram uma janela iniciada na página 196, sem incluir a página de referência 195. Janelas maiores também não melhoraram o resultado geral. Não foram adotadas na aplicação; o índice em produção permanece uma página por documento.
+
+## Adotado na aplicação: Chroma persistente + embeddings multilíngues + BM25 (RRF)
+
+Padrão trazido de `projeto-multimodal-enc4`: embeddings locais `paraphrase-multilingual-MiniLM-L12-v2` (fastembed), índice Chroma persistente e busca híbrida semântica + BM25 por RRF, mantendo uma página por documento.
+
+| Estratégia | Acerto@3 |
+| --- | ---: |
+| Embedding padrão do Chroma, só semântica (baseline original) | 8/10 (80%) |
+| Embedding multilíngue, só semântica | 7/10 (70%) |
+| **Multilíngue + BM25 + RRF (em produção)** | **10/10 (100%)** |
+
+O ganho vem da fusão com o BM25: o embedding multilíngue sozinho ficou abaixo do baseline. São apenas 10 perguntas de um único manual, então o resultado indica a direção, mas não prova generalização. Medido com `python -m tests.evaluate_rag`.

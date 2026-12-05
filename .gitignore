@@ -23,3 +23,6 @@ chroma_db/
 # Dados de execução locais
 logs/
 historico/
+
+# Claude
+CLAUDE.md

@@ -1,53 +1,189 @@
+import hashlib
 import os
-from pypdf import PdfReader
+import re
+import unicodedata
+from pathlib import Path
+
 import chromadb
+from chromadb.api.types import Documents, EmbeddingFunction, Embeddings
+from pypdf import PdfReader
+
+from src.config import EMBEDDING_MODEL
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_INDEX_DIR = PROJECT_ROOT / 'dados' / 'indice' / 'chroma'
+MODELS_DIR = PROJECT_ROOT / '.modelos'
+COLLECTION_PREFIX = 'manuais_'
+RRF_CONSTANT = 60
+RRF_CANDIDATES = 10
+STOP_WORDS = set(
+    'a ao aos as com como da das de do dos e em entre essa esse esta este eu '
+    'foi isso na nas no nos num numa o os ou para pela pelas pelo pelos pode '
+    'por qual quando que se sem sua suas tem um uma voce'.split()
+)
+
+
+def normalize_tokens(text):
+    normalized = unicodedata.normalize('NFKD', text.casefold())
+    normalized = ''.join(char for char in normalized if not unicodedata.combining(char))
+    return re.findall(r'(?u)\b\w+\b', normalized)
+
+
+def keyword_tokens(text):
+    return [t for t in normalize_tokens(text) if t not in STOP_WORDS and len(t) > 2]
+
+
+class FastEmbedFunction(EmbeddingFunction[Documents]):
+    """Embeddings locais (ONNX, sem PyTorch). O modelo é baixado para .modelos/ na primeira vez."""
+
+    def __init__(self, model_name: str = EMBEDDING_MODEL):
+        self.model_name = model_name
+        self._model = None
+
+    def __call__(self, input: Documents) -> Embeddings:
+        if self._model is None:
+            from fastembed import TextEmbedding
+            print(f'Carregando o modelo de embeddings {self.model_name} (baixa na primeira vez)...')
+            self._model = TextEmbedding(model_name=self.model_name, cache_dir=str(MODELS_DIR))
+        return [vector for vector in self._model.embed(list(input), batch_size=32)]
+
+    @staticmethod
+    def name() -> str:
+        return 'fastembed-local'
+
+    def get_config(self):
+        return {'model_name': self.model_name}
+
+    @staticmethod
+    def build_from_config(config):
+        return FastEmbedFunction(config.get('model_name', EMBEDDING_MODEL))
+
+    def default_space(self):
+        return 'cosine'
+
+    def supported_spaces(self):
+        return ['cosine', 'l2', 'ip']
+
 
 class RAGService:
-    def __init__(self, manuals_dir: str = 'manuals'):
+    """RAG sobre os PDFs de `manuals/`: uma página por documento, busca híbrida (semântica + BM25).
+
+    O índice Chroma é persistido em `dados/indice/chroma`. O nome da coleção carrega um hash do modelo de
+    embeddings e dos PDFs (nome, tamanho, data); se qualquer um mudar, o índice é refeito sozinho.
+    Com `persist_dir=None` o índice fica só em memória.
+    """
+
+    def __init__(self, manuals_dir: str = 'manuals', persist_dir=DEFAULT_INDEX_DIR):
         self.manuals_dir = manuals_dir
-        self.chroma_client = chromadb.Client()
-        self.collection = self.chroma_client.get_or_create_collection(name='manuals_vectorstore')
+        self.embedding_function = FastEmbedFunction()
+        if persist_dir is None:
+            self.chroma_client = chromadb.EphemeralClient()
+        else:
+            Path(persist_dir).mkdir(parents=True, exist_ok=True)
+            self.chroma_client = chromadb.PersistentClient(path=str(persist_dir))
+        self.collection = None
         self.indexed = False
+        self._bm25 = None
+        self._pages = []
+
+    def _manuals_signature(self) -> str:
+        parts = [self.embedding_function.model_name]
+        for file in sorted(os.listdir(self.manuals_dir)):
+            if file.endswith('.pdf'):
+                stat = os.stat(os.path.join(self.manuals_dir, file))
+                parts.append(f'{file}:{stat.st_size}:{int(stat.st_mtime)}')
+        return hashlib.sha256('|'.join(parts).encode('utf-8')).hexdigest()[:12]
+
+    def _read_pages(self):
+        documents, metadatas, ids = [], [], []
+        for file in sorted(os.listdir(self.manuals_dir)):
+            if not file.endswith('.pdf'):
+                continue
+            reader = PdfReader(os.path.join(self.manuals_dir, file))
+            for i, page in enumerate(reader.pages):
+                text = page.extract_text()
+                if text and len(text.strip()) > 50:
+                    documents.append(text)
+                    metadatas.append({'source': file, 'page': i + 1})
+                    ids.append(f'{file}_p{i + 1}')
+        return documents, metadatas, ids
 
     def index_manuals(self):
         if not os.path.exists(self.manuals_dir):
             os.makedirs(self.manuals_dir, exist_ok=True)
             return
-        
-        documents = []
-        metadatas = []
-        ids = []
-        doc_count = 0
 
-        for file in os.listdir(self.manuals_dir):
-            if file.endswith('.pdf'):
-                path = os.path.join(self.manuals_dir, file)
-                reader = PdfReader(path)
-                for i, page in enumerate(reader.pages):
-                    text = page.extract_text()
-                    if text and len(text.strip()) > 50:
-                        doc_count += 1
-                        documents.append(text)
-                        metadatas.append({'source': file, 'page': i + 1})
-                        ids.append(f'{file}_p{i+1}')
-        
-        if documents:
-            self.collection.add(documents=documents, metadatas=metadatas, ids=ids)
+        name = COLLECTION_PREFIX + self._manuals_signature()
+        existing = [c.name if hasattr(c, 'name') else c for c in self.chroma_client.list_collections()]
+        for old in existing:
+            if old.startswith(COLLECTION_PREFIX) and old != name:
+                self.chroma_client.delete_collection(old)
+
+        self.collection = self.chroma_client.get_or_create_collection(
+            name=name,
+            embedding_function=self.embedding_function,
+            configuration={'hnsw': {'space': 'cosine'}},
+        )
+        self._bm25 = None
+
+        if self.collection.count() > 0:
             self.indexed = True
-            print(f'RAG Indexado com sucesso: {doc_count} páginas de manuais.')
+            print(f'RAG: índice existente reutilizado ({self.collection.count()} páginas).')
+            return
 
-    def search_manual(self, query: str, top_k: int = 3) -> str:
+        documents, metadatas, ids = self._read_pages()
+        if not documents:
+            return
+        batch = 64
+        for start in range(0, len(documents), batch):
+            end = start + batch
+            self.collection.add(
+                documents=documents[start:end], metadatas=metadatas[start:end], ids=ids[start:end]
+            )
+        self.indexed = True
+        print(f'RAG indexado com sucesso: {len(documents)} páginas de manuais.')
+
+    def _lexical_ranking(self, query: str, limit: int):
+        if self._bm25 is None:
+            from rank_bm25 import BM25Okapi
+            data = self.collection.get(include=['documents', 'metadatas'])
+            self._pages = list(zip(data['ids'], data['documents'], data['metadatas']))
+            self._bm25 = BM25Okapi([keyword_tokens(doc) for _, doc, _ in self._pages])
+        tokens = keyword_tokens(query)
+        if not tokens:
+            return []
+        scores = self._bm25.get_scores(tokens)
+        order = sorted(range(len(scores)), key=lambda i: -scores[i])[:limit]
+        return [self._pages[i] for i in order if scores[i] > 0]
+
+    def search_pages(self, query: str, top_k: int = 3, mode: str = 'hibrida'):
+        """Devolve [(id, texto, metadados)] das páginas mais relevantes."""
         if not self.indexed:
             self.index_manuals()
         if not self.indexed:
+            return []
+
+        candidates = max(top_k, RRF_CANDIDATES)
+        result = self.collection.query(
+            query_texts=[query], n_results=min(candidates, self.collection.count()),
+            include=['documents', 'metadatas'],
+        )
+        semantic = list(zip(result['ids'][0], result['documents'][0], result['metadatas'][0]))
+        if mode == 'semantica':
+            return semantic[:top_k]
+
+        scores, by_id = {}, {}
+        for ranking in (semantic, self._lexical_ranking(query, candidates)):
+            for rank, item in enumerate(ranking, start=1):
+                scores[item[0]] = scores.get(item[0], 0) + 1 / (RRF_CONSTANT + rank)
+                by_id[item[0]] = item
+        best = sorted(scores, key=scores.get, reverse=True)[:top_k]
+        return [by_id[i] for i in best]
+
+    def search_manual(self, query: str, top_k: int = 3) -> str:
+        pages = self.search_pages(query, top_k)
+        if not pages:
             return 'Nenhum manual técnico indexado na pasta /manuals.'
-        
-        results = self.collection.query(query_texts=[query], n_results=top_k)
-        retrieved_texts = []
-        if results and 'documents' in results and results['documents']:
-            for doc_list, meta_list in zip(results['documents'], results['metadatas']):
-                for doc, meta in zip(doc_list, meta_list):
-                    retrieved_texts.append(
-                        f"[Fonte: {meta['source']} - Pág. {meta['page']}]\n{doc}"
-                    )
-        return '\n\n---\n\n'.join(retrieved_texts)
+        return '\n\n---\n\n'.join(
+            f"[Fonte: {meta['source']} - Pág. {meta['page']}]\n{doc}" for _, doc, meta in pages
+        )

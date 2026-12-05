@@ -8,7 +8,7 @@ A aplicação combina Inteligência Artificial Multimodal (Visão + Áudio + Tex
 ### 🎯 Principais Funcionalidades
 1. **Identificação Visual do Alerta:** Processamento de imagem do painel via LLM multimodal.
 2. **Transcrição e Análise de Contexto:** Transcrição de áudio via Whisper (Groq) combinando relato contextual do usuário.
-3. **RAG no Manual Técnico:** Ingestão de manuais em PDF, vetorização e busca semântica em banco vetorial (ChromaDB).
+3. **RAG no Manual Técnico:** Ingestão de manuais em PDF, vetorização local com embeddings multilíngues e busca híbrida (semântica + BM25) em banco vetorial ChromaDB persistente (`dados/indice/chroma`).
 4. **Diagnóstico Estruturado:** Geração de JSON validado via Pydantic contendo gravidade, significado, prognóstico, ações imediatas e síntese para concessionária/oficina.
 5. **Interface Web Interativa:** Desenvolvida em Gradio com suporte a upload de imagem, gravação de áudio e streaming de resultados.
 
@@ -95,6 +95,9 @@ python -m app.app
 ```
 
 Acesse a aplicação no navegador com o link que será fornecido no terminal. 
+
+### Índice RAG
+Na primeira busca, o manual é indexado (cerca de 30 s, com download único de ~220 MB do modelo de embeddings para `.modelos/`). Depois o índice é reutilizado e só é refeito se os PDFs de `manuals/` ou `EMBEDDING_MODEL` mudarem. Para forçar a reindexação, apague `dados/indice/`.
 
 ### Executar a avaliação de recuperação RAG
 Com o ambiente virtual ativado, na raiz do projeto, compare a busca semântica atual, a expansão simples de consulta, BM25 e janelas de páginas:
