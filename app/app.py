@@ -52,10 +52,12 @@ def vehicle_choices():
     vehicles = rag_service.list_vehicles()
     if not vehicles:
         return [('Manual padrão (manuals/)', 'todos')]
-    items = [('Todos os manuais carregados', 'todos')]
+    items = []
     for v in vehicles:
         label = 'Manual padrão (raiz)' if v == 'geral' else v.replace('_', ' ').replace('-', ' ').title()
         items.append((label, v))
+    if len(vehicles) > 1:
+        items.append(('Todos os manuais carregados', 'todos'))
     return items
 
 
@@ -138,15 +140,22 @@ def prepare_diagnostic(user_text, image, audio):
         gr.update(value='')
     )
 
-def handle_manual_upload(pdf_path):
+def handle_manual_upload(pdf_path, vehicle=None):
     if not pdf_path:
-        info = rag_service.use_default_manual()
+        info = rag_service.use_default_manual(vehicle=vehicle)
         return f"📘 **Manual ativo:** {info['label']} ({info['pages']} páginas indexadas)"
     try:
         info = rag_service.load_pdf_file(pdf_path)
         return f"📘 **Manual ativo:** {info['label']} ({info['pages']} páginas indexadas)"
     except (ValueError, OSError) as error:
         return f"⚠️ **Falha ao carregar manual:** {error}. Mantendo o manual anterior."
+
+
+def handle_vehicle_change(vehicle, pdf_path):
+    if pdf_path:
+        return f"📘 **Manual ativo:** PDF enviado pelo usuário (filtro `{vehicle}` ignorado enquanto houver PDF enviado)"
+    label = 'Todos os manuais carregados' if vehicle == 'todos' else vehicle.replace('_', ' ').replace('-', ' ').title()
+    return f"📘 **Manual ativo:** {label} (será carregado sob demanda na consulta)"
 
 
 def reset_diagnostic_button():
@@ -211,7 +220,13 @@ with gr.Blocks(title='GuiaDeBordo IA Automotivo') as demo:
                 
     manual_input.change(
         fn=handle_manual_upload,
-        inputs=[manual_input],
+        inputs=[manual_input, vehicle_input],
+        outputs=[manual_status],
+    )
+
+    vehicle_input.change(
+        fn=handle_vehicle_change,
+        inputs=[vehicle_input, manual_input],
         outputs=[manual_status],
     )
 

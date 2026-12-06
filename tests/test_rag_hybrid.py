@@ -95,6 +95,40 @@ class HybridRAGTests(unittest.TestCase):
         self.assertFalse(gated['sufficient'])
         self.assertLess(gated['max_similarity'], 0.62)
 
+    def test_index_manuals_with_specific_vehicle_only_indexes_that_vehicle(self):
+        from src.services.rag_service import RAGService
+
+        (self.manuals / 'polo').mkdir()
+        (self.manuals / 'jeep').mkdir()
+        (self.manuals / 'polo' / 'polo.pdf').write_bytes(b'%PDF-1.4\n%polo\n')
+        (self.manuals / 'jeep' / 'jeep.pdf').write_bytes(b'%PDF-1.4\n%jeep\n')
+
+        read_paths = []
+
+        def reader_for(path):
+            read_paths.append(Path(path).name)
+            if 'jeep' in str(path):
+                return SimpleNamespace(pages=[
+                    SimpleNamespace(extract_text=lambda: 'Manual Jeep Renegade: pressao de oleo e 4x4. ' * 2)
+                ])
+            return SimpleNamespace(pages=[
+                SimpleNamespace(extract_text=lambda: 'Manual VW Polo: pressao de oleo e tomada 12V. ' * 2)
+            ])
+
+        with patch('src.services.rag_service.PdfReader', side_effect=reader_for):
+            rag = RAGService(
+                manuals_dir=str(self.manuals),
+                persist_dir=str(self.indice),
+                embedding_function=OrthogonalKeywordEmbedding(),
+            )
+            hits_polo = rag.search_manual_with_scores('pressao de oleo', top_k=3, vehicle='polo')
+            self.assertEqual(read_paths, ['polo.pdf'])
+            self.assertEqual([h['vehicle'] for h in hits_polo], ['polo'])
+
+            hits_jeep = rag.search_manual_with_scores('pressao de oleo', top_k=3, vehicle='jeep')
+            self.assertEqual(read_paths, ['polo.pdf', 'jeep.pdf'])
+            self.assertEqual([h['vehicle'] for h in hits_jeep], ['jeep'])
+
 
 if __name__ == '__main__':
     unittest.main()

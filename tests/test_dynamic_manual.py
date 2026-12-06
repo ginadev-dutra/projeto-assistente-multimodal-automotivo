@@ -75,6 +75,32 @@ class DynamicManualTests(unittest.TestCase):
         msg_err = handle_manual_upload(str(self.tmp / 'inexistente.pdf'))
         self.assertIn('⚠️', msg_err)
 
+    def test_hybrid_option2_uses_upload_embedding_for_dynamic_pdf_and_default_for_manuals(self):
+        from src.services.rag_service import RAGService
+
+        custom_pdf = self.tmp / 'custom.pdf'
+        custom_pdf.write_bytes(b'%PDF-1.4\n%custom\n')
+
+        default_embed = FakeEmbeddingFunction(label='google_default')
+        upload_embed = FakeEmbeddingFunction(label='fastembed_upload')
+
+        fake_reader = SimpleNamespace(pages=[
+            SimpleNamespace(extract_text=lambda: 'Manual customizado: pressao do oleo e tomada 12V. ' * 2)
+        ])
+        with patch('src.services.rag_service.PdfReader', return_value=fake_reader):
+            rag = RAGService(
+                manuals_dir=str(self.manuals),
+                persist_dir=str(self.indice),
+                embedding_function=default_embed,
+                upload_embedding_function=upload_embed,
+            )
+            rag.index_manuals()
+            self.assertGreater(len(default_embed.calls), 0)
+            self.assertEqual(len(upload_embed.calls), 0)
+
+            rag.load_pdf_file(str(custom_pdf))
+            self.assertGreater(len(upload_embed.calls), 0)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -9,7 +9,15 @@ import chromadb
 from google import genai
 from pypdf import PdfReader
 
-from src.config import CHROMA_PERSIST_DIR, EMBEDDING_MODEL, EMBEDDING_PROVIDER, GEMINI_API_KEY, RAG_MIN_SIMILARITY
+from src.config import (
+    CHROMA_PERSIST_DIR,
+    EMBEDDING_MODEL,
+    EMBEDDING_PROVIDER,
+    FASTEMBED_MODEL,
+    GEMINI_API_KEY,
+    RAG_MIN_SIMILARITY,
+    UPLOAD_EMBEDDING_PROVIDER,
+)
 from src.services.usage_service import record_api_call
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -112,9 +120,41 @@ class GoogleGenAIEmbeddingFunction:
         return self(input)
 
 
+class FastEmbedFunction:
+    """Embeddings locais (ONNX Runtime, sem PyTorch) para indexação rápida (~37s / 270 págs)."""
+
+    def __init__(self, model_name: str = FASTEMBED_MODEL, cache_dir: str | None = None):
+        self.model_name = model_name
+        self.cache_dir = cache_dir or str(ROOT / '.modelos')
+        self._model = None
+
+    def name(self) -> str:
+        safe = re.sub(r'[^a-zA-Z0-9_-]+', '_', self.model_name)
+        return f'fastembed_{safe}'
+
+    def _get_model(self):
+        if self._model is None:
+            os.environ.setdefault('HF_HUB_DISABLE_XET', '1')
+            from fastembed import TextEmbedding
+            Path(self.cache_dir).mkdir(parents=True, exist_ok=True)
+            self._model = TextEmbedding(model_name=self.model_name, cache_dir=self.cache_dir)
+        return self._model
+
+    def __call__(self, input: list[str]) -> list[list[float]]:
+        texts = list(input)
+        if not texts:
+            return []
+        return [list(vec) for vec in self._get_model().embed(texts, batch_size=32)]
+
+    def embed_query(self, input: list[str]) -> list[list[float]]:
+        return self(input)
+
+
 def _resolve_embedding_function(embedding_provider: str, embedding_model: str, embedding_function):
     if embedding_function is not None:
         return embedding_function
+    if embedding_provider == 'fastembed':
+        return FastEmbedFunction(model_name=FASTEMBED_MODEL)
     if embedding_provider == 'google' and GEMINI_API_KEY:
         return GoogleGenAIEmbeddingFunction(api_key=GEMINI_API_KEY, model_name=embedding_model)
     return None
@@ -140,6 +180,7 @@ class RAGService:
         embedding_provider: str | None = None,
         embedding_model: str | None = None,
         embedding_function=None,
+        upload_embedding_function=None,
     ):
         self.manuals_dir = manuals_dir
         self.persist_dir = str(ROOT / CHROMA_PERSIST_DIR) if persist_dir is _UNSET else persist_dir
@@ -148,11 +189,21 @@ class RAGService:
         self.embedding_function = _resolve_embedding_function(
             self.embedding_provider, self.embedding_model, embedding_function
         )
+        if upload_embedding_function is not None:
+            self.upload_embedding_function = upload_embedding_function
+        elif embedding_function is not None:
+            self.upload_embedding_function = embedding_function
+        elif UPLOAD_EMBEDDING_PROVIDER == 'fastembed':
+            self.upload_embedding_function = FastEmbedFunction(model_name=FASTEMBED_MODEL)
+        else:
+            self.upload_embedding_function = self.embedding_function
+
         self.embed_label = (
             self.embedding_function.name()
             if self.embedding_function is not None and hasattr(self.embedding_function, 'name')
             else 'chroma_default'
         )
+        self.active_uses_fastembed = False
 
         self._chroma_client = None
         self.collection = None
@@ -160,6 +211,7 @@ class RAGService:
             self._chroma_client = chromadb.Client()
             self.collection = self._get_or_create_collection('manuals_vectorstore')
         self.indexed = False
+        self.indexed_vehicle = _UNSET
         self.active_manual_label = 'Manual padrão (manuals/)'
         self.active_page_count = 0
         self.active_is_custom = False
@@ -179,10 +231,11 @@ class RAGService:
     def chroma_client(self, value):
         self._chroma_client = value
 
-    def _get_or_create_collection(self, name: str):
+    def _get_or_create_collection(self, name: str, embedding_function=_UNSET):
+        ef = self.embedding_function if embedding_function is _UNSET else embedding_function
         kwargs = {'name': name, 'metadata': {'hnsw:space': 'cosine'}}
-        if self.embedding_function is not None:
-            kwargs['embedding_function'] = self.embedding_function
+        if ef is not None:
+            kwargs['embedding_function'] = ef
         return self.chroma_client.get_or_create_collection(**kwargs)
 
     def _pdf_files(self) -> list[tuple[Path, str]]:
@@ -210,16 +263,25 @@ class RAGService:
             parts.append(f'{vehicle}/{path.name}:{stat.st_size}:{int(stat.st_mtime)}')
         return hashlib.sha256('|'.join(parts).encode('utf-8')).hexdigest()[:12]
 
-    def _index_pdf_entries(self, entries: list[tuple[Path, str]], label: str, is_custom: bool = False):
+    def _index_pdf_entries(
+        self,
+        entries: list[tuple[Path, str]],
+        label: str,
+        is_custom: bool = False,
+        embedding_function=_UNSET,
+    ):
         if not entries:
             self.indexed = False
             self.active_page_count = 0
             return
 
-        collection_name = f"manual_{_compute_entries_hash(entries, self.embed_label)}"
-        self.collection = self._get_or_create_collection(collection_name)
+        ef = self.embedding_function if embedding_function is _UNSET else embedding_function
+        ef_label = ef.name() if ef is not None and hasattr(ef, 'name') else 'chroma_default'
+        collection_name = f"manual_{_compute_entries_hash(entries, ef_label)}"
+        self.collection = self._get_or_create_collection(collection_name, embedding_function=ef)
         self.active_manual_label = label
         self.active_is_custom = is_custom
+        self.active_uses_fastembed = isinstance(ef, FastEmbedFunction)
         self._bm25_cache = {}
 
         documents = []
@@ -268,12 +330,28 @@ class RAGService:
         self.active_page_count = len(documents)
         print(f'RAG Indexado com sucesso: {len(documents)} páginas de manuais ({collection_name}).')
 
-    def index_manuals(self):
+    def index_manuals(self, vehicle: str | None = None):
+        target = None if (not vehicle or vehicle == 'todos') else vehicle.lower()
         entries = self._pdf_files()
+        if target is not None:
+            entries = [item for item in entries if item[1] == target]
         if not entries:
+            self.indexed = False
+            self.active_page_count = 0
             return
         names = ', '.join(p.name for p, _ in entries)
-        self._index_pdf_entries(entries, label=f'Manual padrão: {names}', is_custom=False)
+        prefix = f'Veículo {target}: ' if target else 'Manual padrão: '
+        self._index_pdf_entries(entries, label=f'{prefix}{names}', is_custom=False)
+        self.indexed_vehicle = target
+
+    def _ensure_indexed(self, vehicle: str | None = None):
+        if self.active_is_custom:
+            return
+        target = None if (not vehicle or vehicle == 'todos') else vehicle.lower()
+        if not self.indexed:
+            self.index_manuals(vehicle=target)
+        elif self.indexed_vehicle is not _UNSET and self.indexed_vehicle != target:
+            self.index_manuals(vehicle=target)
 
     def load_pdf_file(self, pdf_path: str | Path) -> dict:
         path = Path(pdf_path)
@@ -283,15 +361,22 @@ class RAGService:
             raise ValueError('Envie um arquivo em formato PDF válido.')
         if path.stat().st_size > 50 * 1024 * 1024:
             raise ValueError('O PDF excede o limite de 50 MB para indexação.')
-        self._index_pdf_entries([(path, DEFAULT_VEHICLE)], label=f'Manual enviado: {path.name}', is_custom=True)
+        self._index_pdf_entries(
+            [(path, DEFAULT_VEHICLE)],
+            label=f'Manual enviado: {path.name}',
+            is_custom=True,
+            embedding_function=self.upload_embedding_function,
+        )
+        self.indexed_vehicle = _UNSET
         return {
             'label': self.active_manual_label,
             'pages': self.active_page_count,
             'collection_name': self.collection.name,
         }
 
-    def use_default_manual(self) -> dict:
-        self.index_manuals()
+    def use_default_manual(self, vehicle: str | None = None) -> dict:
+        self.active_is_custom = False
+        self.index_manuals(vehicle=vehicle)
         return {
             'label': self.active_manual_label,
             'pages': self.active_page_count,
@@ -327,8 +412,7 @@ class RAGService:
     ) -> list[dict]:
         if not (query or '').strip():
             return []
-        if not self.indexed:
-            self.index_manuals()
+        self._ensure_indexed(vehicle)
         if not self.indexed:
             return []
 
@@ -411,8 +495,7 @@ class RAGService:
 
     def search_pages(self, query: str, top_k: int = 3, mode: str = 'hibrida', vehicle: str | None = None):
         """Compatibilidade: retorna [(id, texto, metadados)] filtrando por relevância mínima."""
-        if not self.indexed:
-            self.index_manuals()
+        self._ensure_indexed(vehicle)
         if not self.indexed:
             return []
         hits = self.search_manual_with_scores(query=query, top_k=top_k, mode=mode, vehicle=vehicle)
@@ -428,8 +511,7 @@ class RAGService:
         ]
 
     def search_manual(self, query: str, top_k: int = 3, vehicle: str | None = None) -> str:
-        if not self.indexed:
-            self.index_manuals()
+        self._ensure_indexed(vehicle)
         if not self.indexed:
             return 'Nenhum manual técnico indexado na pasta /manuals.'
         hits = self.search_manual_with_scores(query=query, top_k=top_k, vehicle=vehicle)
@@ -461,7 +543,8 @@ class RAGService:
                     'Informe claramente que não há informações suficientes no manual.]'
                 ),
             }
-        threshold = RAG_MIN_SIMILARITY if min_similarity is None else min_similarity
+        default_threshold = 0.45 if getattr(self, 'active_uses_fastembed', False) else RAG_MIN_SIMILARITY
+        threshold = default_threshold if min_similarity is None else min_similarity
         hits = self.search_manual_with_scores(query=query, top_k=top_k, mode=mode, vehicle=vehicle)
         if not hits:
             return {

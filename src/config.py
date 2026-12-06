@@ -12,6 +12,10 @@ PROVEDOR = os.getenv('PROVEDOR', 'groq').strip().lower()
 PROMPT_VERSION = os.getenv('PROMPT_VERSION', 'v2').strip().lower()
 EMBEDDING_PROVIDER = os.getenv('EMBEDDING_PROVIDER', 'google').strip().lower()
 EMBEDDING_MODEL = os.getenv('EMBEDDING_MODEL', 'gemini-embedding-001').strip()
+UPLOAD_EMBEDDING_PROVIDER = os.getenv('UPLOAD_EMBEDDING_PROVIDER', 'fastembed').strip().lower()
+FASTEMBED_MODEL = os.getenv(
+    'FASTEMBED_MODEL', 'sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2'
+).strip()
 CHROMA_PERSIST_DIR = os.getenv('CHROMA_PERSIST_DIR', 'dados/indice').strip()
 RAG_MIN_SIMILARITY = float(os.getenv('RAG_MIN_SIMILARITY', '0.62'))
 
