@@ -8,7 +8,7 @@ A aplicação combina Inteligência Artificial Multimodal (Visão + Áudio + Tex
 ### 🎯 Principais Funcionalidades
 1. **Identificação Visual do Alerta:** Processamento de imagem do painel via LLM multimodal.
 2. **Transcrição e Análise de Contexto:** Transcrição de áudio via Whisper (Groq) combinando relato contextual do usuário.
-3. **RAG no Manual Técnico:** Ingestão de manuais em PDF, vetorização local com embeddings multilíngues e busca híbrida (semântica + BM25) em banco vetorial ChromaDB persistente (`dados/indice/chroma`).
+3. **RAG no Manual Técnico:** Ingestão de manuais em PDF, vetorização e busca semântica em banco vetorial (ChromaDB).
 4. **Diagnóstico Estruturado:** Geração de JSON validado via Pydantic contendo gravidade, significado, prognóstico, ações imediatas e síntese para concessionária/oficina.
 5. **Interface Web Interativa:** Desenvolvida em Gradio com suporte a upload de imagem, gravação de áudio e streaming de resultados.
 
@@ -30,7 +30,7 @@ A aplicação combina Inteligência Artificial Multimodal (Visão + Áudio + Tex
 │       ├── perguntas_rag.json  # Casos de avaliação com respostas esperadas
 │       ├── painel_sintetico.png
 │       └── relato_sintetico.wav
-├── manuals/                    # Um subdiretório por veículo, com o PDF usado pelo RAG
+├── manuals/                    # Manual PDF usado pelo RAG
 ├── tests/                      # Avaliação RAG, custos e fluxos de erro
 ├── docs/                       # Arquitetura, dados e documentação de custos
 │   ├── architecture_and_data.md
@@ -76,16 +76,21 @@ Copie `.env.example` para `.env` e preencha as chaves necessárias:
 GEMINI_API_KEY=sua_chave_gemini
 GROQ_API_KEY=sua_chave_groq
 PROVEDOR=groq
-GEMINI_MODEL=gemini-3.6-flash
+GEMINI_MODEL=gemini-3.8-flash
 GROQ_MODEL=openai/gpt-oss-20b
+PROMPT_VERSION=v4
 GROQ_VISION_MODEL=qwen/qwen3.8-27b
+EMBEDDING_PROVIDER=google
+EMBEDDING_MODEL=gemini-embedding-001
+CHROMA_PERSIST_DIR=dados/indice
+RAG_MIN_SIMILARITY=0.62
 ```
 
 O arquivo `.env` já está incluído no `.gitignore` e não deve ser enviado ao repositório.
-Análises com imagem usam o provedor definido em `PROVEDOR`: Groq (modelo de visão `GROQ_VISION_MODEL`) ou Gemini, com fallback para o outro. Consultas sem imagem usam `GROQ_MODEL` ou o Gemini, conforme `PROVEDOR`.
+Análises com imagem usam o Gemini, que recebe a foto. Consultas sem imagem usam o provedor definido em `PROVEDOR` e podem recorrer ao outro provedor se necessário.
 
 ### 4. Adicionar o Manual Técnico em PDF
-Crie uma subpasta por veículo dentro de `manuals/` e coloque o PDF nela, por exemplo `manuals/polo/` e `manuals/jeep/`. O nome da subpasta aparece no seletor **Veículo** da interface, e a busca consulta só o manual do veículo escolhido. PDFs soltos na raiz de `manuals/` entram como veículo `geral`. PDFs escaneados (só imagem) não são lidos, pois não há OCR.
+Coloque o manual do veículo em PDF na pasta `manuals/`.
 
 ### 5. Executar a Aplicação
 Na raiz do repositório, execute:
@@ -96,15 +101,50 @@ python -m app.app
 
 Acesse a aplicação no navegador com o link que será fornecido no terminal. 
 
-### Índice RAG
-Na primeira busca, o manual é indexado (cerca de 30 s, com download único de ~220 MB do modelo de embeddings para `.modelos/`). Depois o índice é reutilizado e só é refeito se os PDFs de `manuals/` ou `EMBEDDING_MODEL` mudarem. Para forçar a reindexação, apague `dados/indice/`.
-
 ### Executar a avaliação de recuperação RAG
 Com o ambiente virtual ativado, na raiz do projeto, compare a busca semântica atual, a expansão simples de consulta, BM25 e janelas de páginas:
 
 ```bash
 python -m tests.evaluate_rag
 ```
+
+### Prompts versionados
+Os prompts ficam em `prompts/` (`diagnostico_v1` a `v4.txt`, `groq_json_v1` a `v4.txt` e `etapa1_busca_v1.txt`) e são escolhidos por `PROMPT_VERSION` (padrão `v4` na interface Gradio). O que mudou entre as versões está em [prompts/CHANGELOG.md](prompts/CHANGELOG.md).
+
+### Upload dinâmico de manual, RAG híbrido em duas etapas e memória (janela de 5 turnos)
+- **Manual como 1ª caixa da interface:** na interface Gradio, o envio de PDF e/ou filtro por veículo (`manuals/<veiculo>/`) aparecem logo no topo para orientar o diagnóstico desde o início. Se nada for enviado, o app usa o manual padrão em `manuals/`. O índice ChromaDB é persistido em `dados/indice/` por hash SHA-256 + modelo (`gemini-embedding-001`, gratuito no Free Tier do Google AI Studio).
+- **RAG híbrido em 2 etapas + Gate semântico:** a Etapa 1 formula uma consulta técnica a partir da foto/relato; a Etapa 2 combina busca densa (`gemini-embedding-001`) + lexical (`BM25Okapi`) via RRF (`k=60`) e aplica `RAG_MIN_SIMILARITY` (`0.62`). Sem insumo suficiente, informa claramente que não possui informações no manual carregado.
+- **Resiliência Groq Vision + Memória deslizante:** se o Gemini falhar em imagens, o app tenta fallback no Groq Vision (`qwen/qwen3.8-27b`). A sessão mantém um histórico compacto das últimas **5 interações** (`src/services/memory_service.py`), removendo a mais antiga ao entrar a 6ª.
+- **Relatório comparativo de equalização:** detalhes das decisões técnicas e benchmarks em [docs/RELATORIO_EQUALIZACAO_E_MELHORIAS.md](docs/RELATORIO_EQUALIZACAO_E_MELHORIAS.md).
+
+### Revisão humana
+Quando a gravidade é `Crítico` ou `Não determinada`, ou a confiança da análise é `Baixa`, a interface exibe um aviso recomendando revisão humana. A regra é determinística e não depende do modelo (`src/schemas/diagnosis.py`).
+
+### Avaliação multimodal (11 casos)
+`tests/casos_multimodais.json` tem 11 casos (6 imagem+relato, 2 só texto, 1 imagem borrada, 1 injeção de prompt, 1 fora do escopo). As imagens são sintéticas e podem ser regeneradas com `python -m tests.gerar_imagens_casos`. Critério: símbolo esperado + gravidade aceita + página esperada entre as 3 recuperadas pelo RAG; nos casos de erro e fora do escopo, declarar incerteza.
+
+```bash
+# valida o encanamento sem chamar APIs
+python -m tests.evaluate_multimodal --dry-run --out resultado_dry_run.md
+
+# avaliação real (usa as chaves do .env; respostas ficam em cache em logs/avaliacao_cache)
+python -m tests.evaluate_multimodal --tag prompt-v2 --prompt-version v2
+python -m tests.evaluate_multimodal --tag modelo-x --prompt-version v2 --gemini-model gemini-3.5-flash-lite
+python -m tests.evaluate_multimodal --tag provedor-gemini --prompt-version v2 --provedor gemini
+python -m tests.evaluate_multimodal --two-stage --prompt-version v3 --gemini-model gemini-3.1-flash-lite --tag rag-2etapas-v3
+python -m tests.evaluate_multimodal --two-stage --prompt-version v4 --gemini-model gemini-3.1-flash-lite --tag rag-hibrido-2etapas-v4
+```
+
+Os relatórios ficam em `tests/resultados_<tag>.md`, com acerto por critério, latência e custo. Resultados comparativos:
+- **1 etapa (`v1` -> `v2`):** símbolo+gravidade corretos `6/11` -> `9/11`; página no top-3 `3/11` (gargalo da consulta só com o relato).
+- **2 etapas + `gemini-embedding-001` + `v3` (`gemini-3.1-flash-lite`):** página no top-3 subiu para `11/11` (100%) e acerto total para `8/11` (72,7%), latência média `10,2 s`.
+- **2 etapas Híbrido (Densa + BM25 + RRF) + `v4` (`gemini-3.1-flash-lite`):** manteve `8/11` (72,7%) com respostas concisas (≤ 3 frases), reduzindo a latência média para **`6,9 s`** e o custo total para **US$ 0,0195**; e o benchmark textual (`perguntas_rag.json`) atingiu **`10/10` (100%)**.
+
+### Testes unitários
+```bash
+python -m unittest discover -s tests -p "test_*.py" -t .
+```
+Não chamam APIs. Foi verificado em um ambiente virtual novo, instalando só o `requirements.txt` (Python 3.14).
 
 ### Uso e estimativa de custos das APIs
 As chamadas a Gemini, Groq e Whisper registram localmente tokens (quando informados), latência, modalidade e custo estimado em `logs/usage.csv`. O log não contém prompts nem conteúdo enviado pelo usuário e não é versionado.

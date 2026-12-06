@@ -29,10 +29,16 @@ _LOG_LOCK = Lock()
 def _gemini_rates(model):
     if model == 'gemini-3.1-flash-lite':
         return 0.25, 1.50, 'Google list pricing'
-    if model == 'gemini-3.6-flash':
+    if model == 'gemini-3.5-flash-lite':
+        return 0.30, 2.50, 'Google list pricing'
+    if model in ('gemini-3.8-flash', 'gemini-3.7-flash'):
         if date.today() <= date(2026, 12, 31):
             return 0.75, 3.75, 'Google list pricing through 2026-12-31'
         return 1.50, 7.50, 'Google list pricing from 2027-01-01'
+    if model == 'gemini-embedding-001':
+        return 0.15, 0.0, 'Google list pricing (Free Tier eligible)'
+    if model == 'gemini-embedding-2':
+        return 0.20, 0.0, 'Google list pricing'
     return None
 
 
@@ -55,6 +61,12 @@ def estimate_call_cost(
         if input_tokens is None or output_tokens is None:
             return '', 'usage_unavailable'
         cost = (input_tokens * 0.075 + output_tokens * 0.30) / 1_000_000
+        return f'{cost:.10f}', 'Groq list pricing per 1M tokens'
+
+    if provider == 'groq' and model == 'qwen/qwen3.8-27b':
+        if input_tokens is None or output_tokens is None:
+            return '', 'usage_unavailable'
+        cost = (input_tokens * 0.80 + output_tokens * 4.00) / 1_000_000
         return f'{cost:.10f}', 'Groq list pricing per 1M tokens'
 
     if provider == 'groq' and model == 'whisper-large-v3-turbo':

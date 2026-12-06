@@ -5,8 +5,12 @@ from src.schemas.diagnosis import DiagnosticReport
 
 def report(urgency):
     return DiagnosticReport(
-        simbolo_identificado='s', gravidade_urgencia=urgency, significado_manual='m',
-        prognostico_contextual='p', acoes_recomendadas=['a'], resumo_oficina='r',
+        simbolo_identificado='s',
+        gravidade_urgencia=urgency,
+        significado_manual='m',
+        prognostico_contextual='p',
+        acoes_recomendadas=['a'],
+        resumo_oficina='r',
     )
 
 
