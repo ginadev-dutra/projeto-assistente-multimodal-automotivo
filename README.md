@@ -111,6 +111,18 @@ docker compose up --build -d
 
 Abra <http://localhost:7860>. Os volumes do Compose preservam o índice do ChromaDB, o cache de modelos de embeddings e os logs entre recriações do contêiner. Para acompanhar a inicialização, use `docker compose logs -f app`. Para parar a aplicação, use `docker compose down`.
 
+### Rodar com um único arquivo Compose
+
+1. Baixe apenas o [compose.standalone.yaml](./compose.standalone.yaml) para uma pasta em uma máquina com Docker e Docker Compose.
+2. Para testar diagnósticos, abra o arquivo e substitua o valor de `GROQ_API_KEY` pela sua chave na cópia local. A chave do Gemini é opcional. A interface abre com os dois campos vazios.
+3. Abra o terminal nessa pasta e execute:
+
+   ```bash
+   docker compose -f compose.standalone.yaml up -d --wait
+   ```
+
+Na primeira execução, o Compose baixa o código do GitHub e constrói a imagem. Quando o comando terminar, abra <http://localhost:7860>. Para parar a aplicação, execute `docker compose -f compose.standalone.yaml down`.
+
 ### Executar a avaliação de recuperação RAG
 Com o ambiente virtual ativado, na raiz do projeto, compare a busca semântica atual, a expansão simples de consulta, BM25 e janelas de páginas:
 
