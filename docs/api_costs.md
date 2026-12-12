@@ -18,7 +18,7 @@ Valores de lista consultados para o cálculo, sujeitos a alteração:
 | Groq `openai/gpt-oss-20b` | US$ 0,075 / 1 milhão de tokens | US$ 0,30 / 1 milhão de tokens | Tokens de entrada e saída informados pela API |
 | Groq `whisper-large-v3-turbo` | — | US$ 0,04 / hora de áudio | Duração retornada pela transcrição |
 
-Fontes: [preços da Gemini API](https://ai.google.dev/gemini-api/docs/pricing), [documentação Gemini 3.8 Flash](https://aistudio.google.com/docs/models/gemini-3.6-flash), [anúncio oficial Gemini 3.1 Flash-Lite e preço](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-3-1-flash-lite/), [modelos e preços Groq](https://console.groq.com/docs/models) e [speech-to-text Groq](https://console.groq.com/docs/speech-to-text). Tarifas de modelos sem configuração explícita não são presumidas.
+Fontes: [preços da Gemini API](https://ai.google.dev/gemini-api/docs/pricing), [documentação Gemini 3.8 Flash](https://aistudio.google.com/docs/models/gemini-3.8-flash), [anúncio oficial Gemini 3.1 Flash-Lite e preço](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-3-1-flash-lite/), [modelos e preços Groq](https://console.groq.com/docs/models) e [speech-to-text Groq](https://console.groq.com/docs/speech-to-text). Tarifas de modelos sem configuração explícita não são presumidas.
 
 ## Estimativa mensal
 
@@ -49,3 +49,14 @@ Testes controlados com imagem/áudio sintéticos (excluídos das médias) regist
 - A participação de cada modalidade reflete apenas o mix observado na amostra local e pode não representar usuários futuros.
 - Os valores são estimativas de preço de lista, não uma fatura. Créditos, cotas gratuitas, descontos, região e alterações de preço podem mudar o gasto efetivo.
 - O log é local, pode ser apagado e não é sincronizado nem enviado ao repositório. Faça uma cópia segura se precisar preservar a amostra para o relatório final.
+
+## Tarifas adicionadas em 30/11/2026
+
+| Modelo | Entrada (US$/1M tokens) | Saída (US$/1M tokens) | Observação |
+| --- | --- | --- | --- |
+| gemini-3.5-flash-lite | 0,30 | 2,50 | Preço de lista consultado na documentação pública; confirmar antes de usar em orçamento. |
+| gemini-3.7-flash | 0,75 | 3,75 | Preço introdutório até 31/12/2026, igual ao do 3.8 Flash. |
+
+A avaliação multimodal (`python -m tests.evaluate_multimodal`) grava em `logs/avaliacao_usage.csv`, separado do log de uso real. Se uma chamada bem-sucedida não tiver tarifa configurada, o custo do caso aparece como `n/d` e o relatório avisa que o custo está incompleto, em vez de mostrar zero.
+
+Com o prompt v2, os 11 casos custaram US$ 0,016735 (US$ 0,00152 por caso). Para 15.000 consultas/mês, a ordem de grandeza é US$ 22,82/mês, com a ressalva de que o mix da avaliação não é o de uso real e as tentativas com erro 503 não têm custo conhecido.

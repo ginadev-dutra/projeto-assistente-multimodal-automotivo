@@ -201,7 +201,7 @@ def page_footer(canvas, doc):
     canvas.drawString(
         18 * mm,
         10 * mm,
-        'GuiaDeBordo IA Automotivo • Trabalho Orientado PUC Minas • 26/11/2026',
+        'GuiaDeBordo IA Automotivo • Trabalho Orientado PUC Minas • 05/12/2026',
     )
     canvas.drawRightString(A4[0] - 18 * mm, 10 * mm, str(doc.page))
     canvas.restoreState()
@@ -258,9 +258,9 @@ story.extend([
     p('3. Metodologia', 'H1x'),
     p(
         'O trabalho integrou Gemini/Groq e Whisper, interface Gradio, validação '
-        'Pydantic, recuperação semântica do manual, conjunto de 10 perguntas e '
-        'métrica acerto@3, instrumentação de uso/custo e testes controlados de '
-        'falha. Os resultados abaixo distinguem chamadas reais observadas de '
+        'Pydantic, recuperação semântica do manual, 10 perguntas de RAG com '
+        'acerto@3, 11 casos multimodais com avaliação automática, prompts '
+        'versionados (v1 e v2), instrumentação de uso/custo e testes unitários. Os resultados abaixo distinguem chamadas reais observadas de '
         'entradas sintéticas.'
     ),
     p(
@@ -346,24 +346,19 @@ story.extend([
             'Valida símbolo, urgência, significado, prognóstico, ações e resumo.',
         ],
     ], [23 * mm, 50 * mm, 95 * mm]),
-    p('Prompts e critério de teste', 'H2x'),
+    p('Prompts, casos de teste e critério de acerto', 'H2x'),
     p(
-        'Prompts em prompts/diagnostico_v2.txt e prompts/groq_json_v2.txt. A '
-        'saída é um objeto estruturado validado pelo esquema Pydantic. O conjunto '
-        'de 10 casos está em dados/exemplos/perguntas_rag.json; conta como acerto '
-        'quando a página esperada aparece entre as três primeiras (acerto@3).'
+        'Prompts versionados em prompts/ (diagnostico_v1 a v4, groq_json_v1 a v4 '
+        'e etapa1_busca_v1), selecionados por PROMPT_VERSION; prompts/CHANGELOG.md '
+        'documenta as mudanças. A v4 une concisão (≤ 3 frases), gate semântico, '
+        'uso de histórico recente (5 turnos) e filtro determinístico de páginas.'
     ),
     p(
-        'Foram aprovados 10 testes unitários de custos e falhas: imagem inválida, '
-        'indisponibilidade do Gemini, erro de transcrição, tarifas, amostras '
-        'incompletas e ausência de conteúdo sensível no log. Comando: '
-        '<font name="Arial-Bold">python -m unittest tests.test_error_handling '
-        'tests.test_usage_service -v</font>.'
-    ),
-    p(
-        'Não foi feito benchmark controlado de qualidade/latência entre todos '
-        'os modelos. A comparação sistemática permanece trabalho futuro.',
-        'Smallx',
+        'A suíte tem 93 testes unitários (esquema e normalização de urgência, '
+        'métricas, cache, versões de prompt, revisão humana, retentativa Groq e '
+        'Groq Vision fallback, tarifas, embeddings Google, busca híbrida RRF, '
+        'upload dinâmico de PDF, janela de 5 turnos, layout UI e gate semântico), '
+        'todos sem chamada de rede.'
     ),
     PageBreak(),
 ])
@@ -371,11 +366,11 @@ story.extend([
 story.extend([
     p('3.5 Contexto e 4. Resultados', 'H1x'),
     p(
-        'O protótipo não mantém memória de conversa. Para consultar instruções '
-        'específicas do veículo, cada página extraída do manual é um documento '
-        'independente no índice semântico; a busca retorna até três páginas com '
-        'fonte e número. A granularidade mantém referências localizáveis, mas '
-        'ainda há falhas de recuperação.'
+        'O protótipo mantém janela deslizante de até 5 interações na sessão '
+        '(memory_service.py): ao entrar a 6ª, a mais antiga é descartada. '
+        'Cada página do manual é indexada em ChromaDB persistente por hash SHA-256 '
+        'com gemini-embedding-001 (Free Tier, 3072 dims). Na interface, o usuário '
+        'pode enviar outro manual em PDF dinamicamente ou usar o padrão em manuals/.'
     ),
     p('Avaliação de recuperação (10 perguntas)', 'H2x'),
     table([
@@ -394,13 +389,23 @@ story.extend([
         'recuperação, não correção do diagnóstico; 10 perguntas não provam '
         'generalização.'
     ),
+    p('Avaliação multimodal (11 casos, chamadas reais)', 'H2x'),
+    table([
+        ['Configuração', 'Símbolo', 'Gravidade', 'Símb.+grav.', 'Página RAG', 'Acerto total', 'Lat. média', 'Custo'],
+        ['Prompt v1 (cadeia Gemini; Groq texto)', '9/11', '8/11', '6/11', '3/11', '3/11', '21,4 s', 'US$ 0,0140'],
+        ['Prompt v2 (cadeia Gemini; Groq texto)', '9/11', '11/11', '9/11', '3/11', '3/11', '19,0 s', 'US$ 0,0167'],
+        ['v2 com Gemini 3.5 Flash-Lite fixo', '8/11', '9/11', '8/11', '3/11', '3/11', '9,0 s', 'US$ 0,0192'],
+        ['v2 com Gemini como provedor de texto', '9/11', '11/11', '9/11', '3/11', '3/11', '12,8 s', 'US$ 0,0178'],
+        ['v3 + RAG 2 etapas (3.1 Flash-Lite)', '9/11', '10/11', '8/11', '11/11', '8/11', '10,2 s', 'US$ 0,0208'],
+        ['v4 + RAG 2 etapas Híbrido (3.1 FL)', '9/11', '10/11', '8/11', '10/11', '8/11', '6,9 s', 'US$ 0,0195'],
+    ], [47 * mm, 15 * mm, 17 * mm, 19 * mm, 18 * mm, 18 * mm, 16 * mm, 18 * mm]),
     p(
-        'Na execução com imagem sintética, a UI exibiu urgência “Médio”, ações '
-        'cautelosas e referência à página física 166 do PDF (página impressa 164). '
-        'A resposta combina EPC e sistema de emissões. A entrada artificial '
-        'prova a execução do caminho visual, não a identificação correta de um '
-        'símbolo de carro real. Conferir o pictograma, a fonte e a recomendação '
-        'com pessoa qualificada.'
+        'Na Fase 1 (1 etapa), a página esperada entrava no top-3 em apenas 3/11 '
+        'casos. Com o RAG em duas etapas + gemini-embedding-001 (3072 dims) e '
+        'busca híbrida (Densa + BM25 + RRF), o benchmark textual atingiu 10/10 '
+        '(100%) e o multimodal subiu de 3/11 (27,3%) para 8/11 (72,7%). A v4 '
+        'manteve os 8/11 (todos os 6 casos imagem+relato e injeção mm-10 corretos) '
+        'e reduziu a latência média para 6,9 s e o custo para US$ 0,0195.'
     ),
     PageBreak(),
 ])
@@ -480,12 +485,13 @@ story.extend([
         'confiável do mix multimodal. O script alerta que a amostra é pequena.'
     ),
     p(
-        'O custo total da solicitação de imagem não é conhecido porque quatro '
-        'tentativas anteriores não retornaram uso faturável. O teste ponta a '
-        'ponta de áudio foi concluído e exibiu diagnóstico; as chamadas '
-        'sintéticas continuam excluídas das médias mensais. Não há dados '
-        'suficientes para custo mensal multimodal confiável. Tarifas e '
-        'limitações detalhadas em docs/api_costs.md.',
+        'Nas execuções reais de avaliação (11 casos), o conjunto v2 custou '
+        'US$ 0,016735, ou US$ 0,00152 por caso; aplicado ao cenário de 15.000 '
+        'consultas/mês resulta em cerca de US$ 22,82/mês (15.000 x 0,001521). '
+        'O mix da avaliação (6 imagens, 2 textos, 3 casos de incerteza) não é o de '
+        'um uso real e as tentativas com 503 não têm custo conhecido, então o '
+        'valor é uma ordem de grandeza e não uma fatura. Tarifas e limitações '
+        'em docs/api_costs.md.',
         'Smallx',
     ),
     PageBreak(),
@@ -505,6 +511,12 @@ story.extend([
         'exposição de dados pessoais e custo de retries. A aplicação informa '
         'falhas visuais e recomenda cautela, mas não substitui validação humana '
         'ou assistência profissional.'
+    ),
+    p(
+        'Mitigações implementadas: v2 trata relato e manual como dados; regra '
+        'determinística (não depende do modelo) exibe aviso de revisão humana '
+        'para gravidade Crítico, gravidade não determinada ou confiança baixa; '
+        'o Groq tem uma retentativa para falhas intermitentes de JSON.'
     ),
     Spacer(1, 2 * mm),
     Image(
@@ -535,8 +547,8 @@ story.extend([
     p('Limitações observadas', 'H2x'),
 ])
 story.extend(bullets([
-    'Há apenas uma solicitação real observada, completa e não sintética de texto na projeção; amostra muito pequena.',
-    'A imagem funcionou após quatro tentativas Gemini com falha; custo dessas tentativas desconhecido e latência elevada.',
+    'A consulta ao RAG usa só o relato; sem o símbolo identificado na imagem, a página certa entra no top-3 em apenas 3 de 11 casos.',
+    'O Gemini 3.8 Flash configurado esteve indisponível (503) durante a avaliação; o fallback aumenta latência e o custo das tentativas é desconhecido.',
     'O fluxo de áudio foi concluído em teste ponta a ponta posterior, confirmado pela equipe; ampliar a avaliação para diferentes áudios e condições.',
     'O RAG tem 10 perguntas e um único manual; acerto@3 não demonstra qualidade ou segurança mecânica geral.',
     'As entradas de demonstração são artificiais; faltam testes de campo autorizados e avaliação humana das respostas.',
@@ -545,10 +557,11 @@ story.extend([
     p('Próximos passos prioritários', 'H2x'),
 ])
 story.extend(bullets([
-    'Ampliar os testes ponta a ponta de áudio com relatos variados e verificar a consistência das transcrições e diagnósticos.',
-    'Coletar ao menos cinco solicitações completas por modalidade esperada, com mix representativo, e revisar tarifas.',
+    'Consulta em duas etapas: identificar o símbolo na imagem e usá-lo para refinar a busca no manual, medindo o acerto@3 multimodal.',
+    'O áudio do motor em funcionamento está fora de escopo: o Whisper transcreve só a fala do relato.',
+    'Coletar uso real com mix representativo e revisar tarifas; trocar pictogramas sintéticos por fotos autorizadas.',
     'Ampliar o conjunto de testes e avaliar respostas/citações com revisão humana.',
-    'Testar riscos de privacidade, prompt injection e segurança das recomendações.',
+    'Ampliar os casos de injeção de prompt e avaliar privacidade e segurança das recomendações com revisão humana.',
 ]))
 story.extend([
     p(
