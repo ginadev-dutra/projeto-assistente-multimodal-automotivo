@@ -101,6 +101,16 @@ python -m app.app
 
 Acesse a aplicação no navegador com o link que será fornecido no terminal. 
 
+### Rodar com Docker
+
+Com Docker e Docker Compose instalados, copie `.env.example` para `.env` se ainda não tiver um arquivo de configuração. Preencha as chaves do Gemini e do Groq para usar diagnóstico, busca com embeddings Google e transcrição. O Compose passa as chaves ao contêiner durante a execução.
+
+```bash
+docker compose up --build -d
+```
+
+Abra <http://localhost:7860>. Os volumes do Compose preservam o índice do ChromaDB, o cache de modelos de embeddings e os logs entre recriações do contêiner. Para acompanhar a inicialização, use `docker compose logs -f app`. Para parar a aplicação, use `docker compose down`.
+
 ### Executar a avaliação de recuperação RAG
 Com o ambiente virtual ativado, na raiz do projeto, compare a busca semântica atual, a expansão simples de consulta, BM25 e janelas de páginas:
 
