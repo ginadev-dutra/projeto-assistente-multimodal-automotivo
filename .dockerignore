@@ -1,0 +1,14 @@
+**
+!requirements.txt
+!app/
+!app/**
+!src/
+!src/**
+!prompts/
+!prompts/**
+!manuals/
+!manuals/**
+**/__pycache__/
+**/*.py[cod]
+**/.env
+**/.env.*

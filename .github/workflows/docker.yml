@@ -1,0 +1,54 @@
+name: Docker
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Construir imagem e iniciar aplicação
+        run: |
+          cp .env.example .env
+          docker compose up --build -d
+      - name: Verificar a interface Gradio
+        run: |
+          curl --fail --silent --show-error --retry 20 --retry-all-errors \
+            --retry-delay 2 --max-time 3 --output /tmp/guia-config.json \
+            http://127.0.0.1:7860/config
+          python3 -c "import json; assert json.load(open('/tmp/guia-config.json'))['title'] == 'GuiaDeBordo IA Automotivo'"
+      - name: Mostrar logs em caso de falha
+        if: failure()
+        run: docker compose logs --no-color
+
+  standalone-smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Copiar apenas o Compose para uma pasta vazia
+        id: preparar
+        run: |
+          mkdir "$RUNNER_TEMP/compose-standalone"
+          cp compose.standalone.yaml "$RUNNER_TEMP/compose-standalone/"
+      - name: Baixar o código e iniciar a aplicação a partir do arquivo único
+        working-directory: ${{ runner.temp }}/compose-standalone
+        run: docker compose -f compose.standalone.yaml up -d --wait
+      - name: Verificar a interface Gradio
+        working-directory: ${{ runner.temp }}/compose-standalone
+        run: |
+          curl --fail --silent --show-error http://127.0.0.1:7860/config \
+            | python3 -c "import json, sys; assert json.load(sys.stdin)['title'] == 'GuiaDeBordo IA Automotivo'"
+      - name: Mostrar logs em caso de falha
+        if: failure() && steps.preparar.outcome == 'success'
+        working-directory: ${{ runner.temp }}/compose-standalone
+        run: docker compose -f compose.standalone.yaml logs --no-color

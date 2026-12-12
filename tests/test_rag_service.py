@@ -50,8 +50,10 @@ class RAGServiceTests(unittest.TestCase):
             self.assertIn('Nenhum manual', service.search_manual('óleo'))
 
     def test_signature_changes_with_embedding_model_and_manuals(self):
-        with tempfile.TemporaryDirectory() as manuals:
-            service = RAGService(manuals_dir=manuals, persist_dir=None)
+        with tempfile.TemporaryDirectory() as manuals, tempfile.TemporaryDirectory() as index:
+            service = RAGService(
+                manuals_dir=manuals, persist_dir=index, embedding_provider='fastembed'
+            )
             before = service._manuals_signature()
             Path(f'{manuals}/novo.pdf').write_bytes(b'%PDF-1.4')
             self.assertNotEqual(before, service._manuals_signature())

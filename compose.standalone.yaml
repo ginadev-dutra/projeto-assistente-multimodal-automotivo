@@ -1,0 +1,31 @@
+name: guiadebordo
+
+services:
+  app:
+    environment:
+      # Para preencher aqui, substitua o texto entre aspas pela sua chave.
+      GROQ_API_KEY: "${GROQ_API_KEY:-}"
+      # Opcional. Com apenas Groq, deixe esta linha como está.
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+    build: https://github.com/ginadev-dutra/projeto-assistente-multimodal-automotivo.git#7341e7058f5210a129ac76ff2f846412fca2990e
+    ports:
+      - "127.0.0.1:${APP_PORT:-7860}:7860"
+    volumes:
+      - indice:/app/dados/indice
+      - modelos:/app/.modelos
+      - logs:/app/logs
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7860/config', timeout=3).close()"
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 20s
+
+volumes:
+  indice:
+  modelos:
+  logs:
