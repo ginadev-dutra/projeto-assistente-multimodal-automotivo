@@ -141,7 +141,7 @@ class ArchitectureDiagram(Flowable):
         nodes = [
             (2, 'Entradas', 'texto / foto / áudio'),
             (88, 'Gradio', 'app/app.py'),
-            (174, 'Contexto', 'Whisper + RAG'),
+            (174, 'Contexto', 'Whisper + RAG híbrido'),
             (260, 'Modelos', 'Gemini / Groq'),
             (346, 'Pydantic', 'saída validada'),
             (432, 'Interface', 'diagnóstico'),
@@ -162,7 +162,7 @@ class ArchitectureDiagram(Flowable):
             canvas.line(x + 5, 122, x + 8, 119)
             canvas.line(x + 5, 116, x + 8, 119)
         for x, box_width, title, subtitle in (
-            (82, 104, 'Manual PDF', '270 páginas'),
+            (82, 104, 'Manuais PDF', 'Polo 270 + Jeep 550 pág.'),
             (202, 104, 'ChromaDB', 'uma página por documento'),
             (333, 145, 'logs/usage.csv', 'tokens • latência • custo'),
         ):
@@ -242,7 +242,7 @@ story.extend([
     p('1. Objetivo do projeto', 'H1x'),
     p(
         'Construir um protótipo interativo que recebe uma foto de alerta do painel '
-        'e/ou relato em texto ou áudio, consulta o manual do Volkswagen Polo por '
+        'e/ou relato em texto ou áudio, consulta o manual do veículo selecionado por '
         'RAG e produz um diagnóstico estruturado, com urgência, explicação, ações '
         'recomendadas e resumo para oficina. O resultado orienta a próxima ação '
         'do motorista, sem substituir inspeção profissional.'
@@ -251,16 +251,16 @@ story.extend([
     p(
         'Uma luz do painel pode ser difícil de identificar e interpretar em '
         'contexto. O protótipo combina evidência visual, relato do motorista e '
-        'trechos de um manual específico. Isso reduz a dependência de uma '
+        'trechos do manual específico do veículo selecionado. Isso reduz a dependência de uma '
         'descrição textual precisa, mas não elimina erros de identificação nem '
         'valida uma falha mecânica.'
     ),
     p('3. Metodologia', 'H1x'),
     p(
         'O trabalho integrou Gemini/Groq e Whisper, interface Gradio, validação '
-        'Pydantic, recuperação semântica do manual, 10 perguntas de RAG com '
-        'acerto@3, 11 casos multimodais com avaliação automática, prompts '
-        'versionados (v1 e v2), instrumentação de uso/custo e testes unitários. Os resultados abaixo distinguem chamadas reais observadas de '
+        'Pydantic, recuperação híbrida do manual, seleção de veículo e upload dinâmico de PDF, '
+        '10 perguntas de RAG com acerto@3, 11 casos multimodais com avaliação automática, '
+        'prompts versionados (v1 a v4), instrumentação de uso/custo, execução local/Docker e testes unitários. Os resultados abaixo distinguem chamadas reais observadas de '
         'entradas sintéticas.'
     ),
     p(
@@ -274,19 +274,20 @@ story.extend([
 story.extend([
     p('3.1 Dados e 3.2 Arquitetura', 'H1x'),
     p(
-        'O corpus é um único manual oficial Volkswagen Brasil, <i>Manual de '
+        'O corpus contém dois manuais selecionáveis por veículo. O manual do Polo é a publicação oficial Volkswagen Brasil, <i>Manual de '
         'instruções — Polo</i>, edição/identificação V2, R2, Brazil, pt_BR, '
         'fechamento 18/12/2024, edição impressa 03/2025, código 2GB012766BO. '
-        'O PDF possui 270 páginas; todas passam pelo filtro atual de extração '
+        'O PDF do Polo possui 270 páginas; todas passam pelo filtro atual de extração '
         '(mais de 50 caracteres). Fonte: <link href="https://www.vw.com.br/idhub/'
         'content/dam/onehub_pkw/importers/br/literatura-de-bordo/manual-novo-polo/'
         'my26/26A_5B1_POL_66_Manual_de_instrucoes.pdf" color="#176b87">'
-        'Volkswagen Brasil</link>.'
+        'Volkswagen Brasil</link>. O repositório também contém o PDF <i>Manuais de Bordo — Renegade</i>, ano de fabricação 2026/modelo 2027, com 550 páginas; a origem e a autorização de redistribuição desse segundo arquivo devem ser verificadas separadamente.'
     ),
     ArchitectureDiagram(),
     table([
         ['Dado', 'Quantidade/origem', 'Uso'],
-        ['Manual Polo', '1 PDF; 270 páginas', 'RAG; uma página por documento no ChromaDB.'],
+        ['Manual Polo', '1 PDF; 270 páginas', 'Manual oficial VW Brasil; benchmarks apresentados neste relatório.'],
+        ['Manual Renegade', '1 PDF; 550 páginas', 'Selecionável na interface; não incluído nos benchmarks apresentados.'],
         ['Avaliação RAG', '10 perguntas anotadas', 'Acerto@3; dados em dados/exemplos/perguntas_rag.json.'],
         [
             'Entradas de demonstração',
@@ -316,7 +317,7 @@ story.extend([
 story.extend([
     p('3.3 Modelos e 3.4 Prompts e testes', 'H1x'),
     p(
-        'A rota visual usa Gemini porque o Groq configurado é textual. Consultas '
+        'A rota visual prioriza Gemini e pode recorrer ao Groq Vision configurado. Consultas '
         'sem imagem priorizam Groq <i>openai/gpt-oss-20b</i> e podem recorrer a '
         'Gemini. O áudio é transcrito por Groq Whisper '
         '<i>whisper-large-v3-turbo</i>; a transcrição entra no diagnóstico. '
@@ -354,11 +355,13 @@ story.extend([
         'uso de histórico recente (5 turnos) e filtro determinístico de páginas.'
     ),
     p(
-        'A suíte tem 93 testes unitários (esquema e normalização de urgência, '
+        'A suíte tem 102 testes unitários (esquema e normalização de urgência, '
         'métricas, cache, versões de prompt, revisão humana, retentativa Groq e '
         'Groq Vision fallback, tarifas, embeddings Google, busca híbrida RRF, '
         'upload dinâmico de PDF, janela de 5 turnos, layout UI e gate semântico), '
-        'todos sem chamada de rede.'
+        'sem chamadas externas nos testes. Na execução feita para esta atualização, '
+        '101 passaram e 1 falhou: <i>test_v1_prompt_is_unchanged_and_default_prompt_matches_configured_version</i> '
+        'espera que o prompt padrão seja v1 ou v2, mas o ambiente estava configurado para v4.'
     ),
     PageBreak(),
 ])
@@ -368,21 +371,25 @@ story.extend([
     p(
         'O protótipo mantém janela deslizante de até 5 interações na sessão '
         '(memory_service.py): ao entrar a 6ª, a mais antiga é descartada. '
-        'Cada página do manual é indexada em ChromaDB persistente por hash SHA-256 '
-        'com gemini-embedding-001 (Free Tier, 3072 dims). Na interface, o usuário '
-        'pode enviar outro manual em PDF dinamicamente ou usar o padrão em manuals/.'
+        'Cada página extraída é indexada como documento no ChromaDB persistente por hash SHA-256 '
+        'e modelo de embedding. A configuração documentada usa gemini-embedding-001 '
+        '(Free Tier, 3072 dimensões); PDFs enviados pela interface usam FastEmbed local por padrão. '
+        'A indexação incremental evita inserir novamente páginas já presentes. O RAG combina '
+        'busca semântica e BM25 por RRF e retorna até quatro trechos. Na interface, o usuário '
+        'pode filtrar Polo/Renegade ou enviar outro PDF.'
     ),
-    p('Avaliação de recuperação (10 perguntas)', 'H2x'),
+    p('Avaliação de recuperação (10 perguntas do manual Polo)', 'H2x'),
     table([
         ['Estratégia', 'Acertos', 'Decisão'],
-        ['Semântica atual; 1 página/documento', '8/10 (80%)', 'Baseline em produção.'],
+        ['Baseline semântico Chroma; 1 página/documento', '8/10 (80%)', 'Medição histórica no Polo.'],
         ['Consulta compactada + RRF', '9/10 (90%)', 'Experimento no avaliador.'],
-        ['BM25 + semântica + RRF', '9/10 (90%)', 'Não supera consulta compactada; não adotado.'],
+        ['BM25 + semântica + RRF (experimento Google)', '9/10 (90%)', 'Medição experimental no Polo.'],
+        ['FastEmbed local + BM25 + RRF', '10/10 (100%)', 'Configuração registrada em tests/rag_baseline.md; Polo.'],
         ['Janelas de 2 ou 3 páginas', '8/10 (80%)', 'Não adotadas.'],
     ], [69 * mm, 30 * mm, 69 * mm]),
     p('Limitações da métrica', 'H2x'),
     p(
-        'O baseline errou rag-09 (nível do óleo; referência página 195) e rag-10 '
+        'As medições desta tabela usam apenas o manual do Polo; o manual Renegade foi adicionado depois e ainda não foi avaliado. O baseline semântico errou rag-09 (nível do óleo; referência página 195) e rag-10 '
         '(congelamento do líquido; referência página 197). Consulta compactada '
         'recuperou rag-10 no top 3, mas rag-09 continuou falhando. As estratégias '
         'experimentais não foram promovidas à busca de produção. Acerto@3 mede '
@@ -401,7 +408,7 @@ story.extend([
     ], [47 * mm, 15 * mm, 17 * mm, 19 * mm, 18 * mm, 18 * mm, 16 * mm, 18 * mm]),
     p(
         'Na Fase 1 (1 etapa), a página esperada entrava no top-3 em apenas 3/11 '
-        'casos. Com o RAG em duas etapas + gemini-embedding-001 (3072 dims) e '
+        'casos do Polo. Com o RAG em duas etapas + gemini-embedding-001 (3072 dims) e '
         'busca híbrida (Densa + BM25 + RRF), o benchmark textual atingiu 10/10 '
         '(100%) e o multimodal subiu de 3/11 (27,3%) para 8/11 (72,7%). A v4 '
         'manteve os 8/11 (todos os 6 casos imagem+relato e injeção mm-10 corretos) '
@@ -415,8 +422,10 @@ story.extend([
     p(
         'Instruções no README: criar/ativar ambiente virtual, instalar '
         '<font name="Arial-Bold">pip install -r requirements.txt</font>, '
-        'configurar .env, colocar o manual em manuals/ e executar '
-        '<font name="Arial-Bold">python -m app.app</font>. A publicação é '
+        'configurar .env, selecionar um manual em manuals/ ou enviar um PDF e executar '
+        '<font name="Arial-Bold">python -m app.app</font>. Também há execução Docker com '
+        '<font name="Arial-Bold">docker compose up --build -d</font> e opção standalone '
+        'por <i>compose.standalone.yaml</i>, que baixa o código do GitHub. A publicação em nuvem é '
         'opcional e não foi realizada.'
     ),
     Spacer(1, 2 * mm),
@@ -540,24 +549,24 @@ story.extend([
         'REGISTRO_IA.md documenta onde o assistente ajudou, correções feitas '
         'pela equipe e alternativas recusadas. O assistente apoiou estrutura, '
         'integração, telemetria, testes RAG, experimentos e documentação. A '
-        'equipe manteve RRF/BM25 fora da busca de produção e confirmou '
+        'equipe integrou a busca híbrida BM25/RRF e confirmou '
         'autorização para versionar o manual. Os integrantes respondem pelo '
         'código e pelas decisões do protótipo.'
     ),
     p('Limitações observadas', 'H2x'),
 ])
 story.extend(bullets([
-    'A consulta ao RAG usa só o relato; sem o símbolo identificado na imagem, a página certa entra no top-3 em apenas 3 de 11 casos.',
+    'A avaliação multimodal v4 recuperou a página esperada em 10/11 casos do Polo; o manual Renegade ainda não tem benchmark equivalente.',
     'O Gemini 3.8 Flash configurado esteve indisponível (503) durante a avaliação; o fallback aumenta latência e o custo das tentativas é desconhecido.',
     'O fluxo de áudio foi concluído em teste ponta a ponta posterior, confirmado pela equipe; ampliar a avaliação para diferentes áudios e condições.',
-    'O RAG tem 10 perguntas e um único manual; acerto@3 não demonstra qualidade ou segurança mecânica geral.',
+    'A avaliação RAG tem 10 perguntas anotadas do Polo; acerto@3 não demonstra qualidade ou segurança mecânica geral, e o manual Renegade ainda precisa de casos próprios.',
     'As entradas de demonstração são artificiais; faltam testes de campo autorizados e avaliação humana das respostas.',
 ]))
 story.extend([
     p('Próximos passos prioritários', 'H2x'),
 ])
 story.extend(bullets([
-    'Consulta em duas etapas: identificar o símbolo na imagem e usá-lo para refinar a busca no manual, medindo o acerto@3 multimodal.',
+    'Ampliar os benchmarks por veículo, incluindo perguntas e avaliações multimodais específicas para o manual Renegade.',
     'O áudio do motor em funcionamento está fora de escopo: o Whisper transcreve só a fala do relato.',
     'Coletar uso real com mix representativo e revisar tarifas; trocar pictogramas sintéticos por fotos autorizadas.',
     'Ampliar o conjunto de testes e avaliar respostas/citações com revisão humana.',
